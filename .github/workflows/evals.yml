@@ -1,0 +1,33 @@
+name: AI Evaluations (Template - Manual Only)
+
+# Never run automatically on every commit to avoid consuming Gemini API quota.
+# Run manually via workflow_dispatch (or add a controlled weekly schedule) after Phase 5/6.
+on:
+  workflow_dispatch:
+    inputs:
+      intent_count:
+        description: 'Number of intents from data/intents.json to evaluate (min 25 for final submission)'
+        required: false
+        default: '25'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals-placeholder:
+    name: Pending Phase 5/6 Evaluation Runner
+    if: false # Remove after evals/ runner and GEMINI_API_KEY secret are configured.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Planned eval steps
+        run: |
+          echo "TODO: Execute evals/ suite against isolated staging/local backend"
+          echo "TODO: Upload JSON/Markdown evaluation report via actions/upload-artifact"

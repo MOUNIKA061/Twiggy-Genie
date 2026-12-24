@@ -1,0 +1,27 @@
+name: End-to-End Tests (Template - Disabled)
+
+# Manually gated until Playwright tests and full user flows are implemented.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-placeholder:
+    name: Pending Playwright E2E Suite
+    if: false # Remove this guard after tests/e2e/ specs and Playwright config exist.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Planned E2E steps
+        run: |
+          echo "TODO: Install dependencies and Playwright browsers"
+          echo "TODO: Boot isolated local Supabase, backend, and frontend"
+          echo "TODO: Run npm run test:e2e and upload Playwright trace artifact"

@@ -1,0 +1,28 @@
+name: Database Validation (Template - Disabled)
+
+# Manually gated until Phase 2 adds Supabase SQL migrations, seed scripts, and pgTAP tests.
+# Always runs against an isolated local Supabase instance in CI, never production.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database-placeholder:
+    name: Pending Phase 2 Supabase Migrations & pgTAP
+    if: false # Remove this guard after Phase 2 migrations and seed scripts are committed.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Planned validation steps
+        run: |
+          echo "Phase 2 TODO: supabase start (local Docker)"
+          echo "Phase 2 TODO: supabase db reset (fresh migrations + dataset seeding)"
+          echo "Phase 2 TODO: supabase test db (pgTAP constraints, RLS, cross-user isolation, transactions)"

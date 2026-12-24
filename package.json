@@ -1,0 +1,41 @@
+{
+  "name": "twiggy-genie",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Twiggy Genie - AI-powered food ordering platform monorepo",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.12.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "npm run build --workspace=@twiggy/shared && concurrently --kill-others-on-fail --names \"server,web\" --prefix-colors \"cyan,magenta\" \"npm run dev --workspace=@twiggy/server\" \"npm run dev --workspace=@twiggy/web\"",
+    "dev:web": "npm run build --workspace=@twiggy/shared && npm run dev --workspace=@twiggy/web",
+    "dev:server": "npm run build --workspace=@twiggy/shared && npm run dev --workspace=@twiggy/server",
+    "build": "npm run build --workspace=@twiggy/shared && npm run build --workspace=@twiggy/server && npm run build --workspace=@twiggy/web",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "npm run build --workspace=@twiggy/shared && npm run typecheck --workspace=@twiggy/shared && npm run typecheck --workspace=@twiggy/server && npm run typecheck --workspace=@twiggy/web",
+    "test": "npm run build --workspace=@twiggy/shared && vitest run",
+    "test:integration": "npm run build --workspace=@twiggy/shared && vitest run apps/server/tests/integration"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "concurrently": "10.1.0",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.15.1",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,73 @@
+import cors from 'cors';
+import express, { type Express } from 'express';
+import helmet from 'helmet';
+import type { Logger } from 'pino';
+import type { EnvConfig } from './config/env.js';
+import { createErrorHandler } from './middleware/errorHandler.js';
+import { createHttpLogger } from './middleware/httpLogger.js';
+import { notFoundHandler } from './middleware/notFound.js';
+import { createRateLimiter } from './middleware/rateLimit.js';
+import { requestIdMiddleware } from './middleware/requestId.js';
+import { createRoutes } from './routes/index.js';
+import { createLogger } from './utils/logger.js';
+
+export interface CreateAppOptions {
+  env: EnvConfig;
+  logger?: Logger;
+  /** Optional hook used by tests to mount isolated fault routes before the 404/error handlers. */
+  configureExtraRoutes?: (app: Express) => void;
+}
+
+export function createApp({ env, logger, configureExtraRoutes }: CreateAppOptions): Express {
+  const appLogger = logger ?? createLogger(env);
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', env.NODE_ENV === 'production' ? 1 : false);
+
+  app.use(requestIdMiddleware);
+  app.use(createHttpLogger(appLogger));
+
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+
+  const allowedOrigins = new Set([env.FRONTEND_URL]);
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        // Allow server-to-server, curl, and same-origin requests with no Origin header.
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+      credentials: true,
+    }),
+  );
+
+  app.use(
+    createRateLimiter({
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+      limit: env.RATE_LIMIT_MAX_REQUESTS,
+    }),
+  );
+
+  app.use(express.json({ limit: '100kb' }));
+
+  app.use(createRoutes(env));
+
+  if (configureExtraRoutes) {
+    configureExtraRoutes(app);
+  }
+
+  app.use(notFoundHandler);
+  app.use(createErrorHandler(appLogger));
+
+  return app;
+}

@@ -1,0 +1,129 @@
+# Architecture — Twiggy Genie
+
+## 1. System Architecture
+
+Twiggy Genie is a **TypeScript monorepo** with a **modular monolith backend**. REST controllers, MCP tool handlers, and the Genie AI agent will all share the exact same deterministic business services and security guardrails.
+
+```mermaid
+flowchart TB
+  User["User (Browser)"] --> Web["@twiggy/web (React + Vite + Tailwind)"]
+  ExtAI["External AI Assistant"] -->|"Streamable HTTP (/mcp)"| MCP["MCP Transport Layer"]
+  Web -->|"REST / SSE"| REST["REST API Layer (Express 5)"]
+  Web -.->|"Future Auth"| SupaAuth["Supabase Auth"]
+
+  subgraph Server["@twiggy/server (Modular Monolith)"]
+    REST --> AuthMW["Auth & Authorization Middleware"]
+    MCP --> AuthMW
+    REST --> Agent["Genie Agent (Vercel AI SDK + Gemini)"]
+    Agent -->|"Same MCP Tool Contract"| MCP
+    AuthMW --> Services["Business Service Layer"]
+    Services --> Guardrails["Deterministic Guardrails (Diet, Allergen, Budget, Confirmation)"]
+    Guardrails --> Repos["Repository Layer"]
+  end
+
+  Repos --> DB[("Supabase PostgreSQL + RLS")]
+  Shared["@twiggy/shared (Types, Constants, Zod Schemas)"] -.-> Web
+  Shared -.-> Server
+```
+
+## 2. Frontend Architecture (`apps/web`)
+
+- **Shell & Routing:** `AppLayout` wraps React Router v7 routes (`/`, `/login`, `/signup`, `/onboarding`, `/genie`, `/genie/:chatId`, `/orders`, `/orders/:orderId`, `/profile`, `/developers`).
+- **State & Data Fetching:** TanStack Query v5 manages server state, caching, retries, and polling.
+- **Error Resilience:** Global `ErrorBoundary` catches rendering failures without crashing the shell.
+- **Environment Isolation:** `src/lib/env.ts` reads only `VITE_`-prefixed public variables. Server secrets can never enter the browser bundle.
+- **Phase 1 Scope:** Only the landing/status dashboard is active; it calls live `/health`, `/ready`, and `/api/v1/status` endpoints. All other routes are honest placeholders with zero mock auth, AI, or order data.
+
+## 3. Backend Module Responsibilities (`apps/server`)
+
+| Folder              | Responsibility                                                                 | Phase 1 Status    |
+| ------------------- | ------------------------------------------------------------------------------ | ----------------- |
+| `src/config/`       | Zod-validated environment configuration & readiness flags                      | Implemented       |
+| `src/middleware/`   | Request IDs, Pino HTTP logging, rate limiting, 404, centralized error handling | Implemented       |
+| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders    | Implemented       |
+| `src/routes/`       | Express route registration (`/health`, `/ready`, `/api/v1/status`)             | Implemented       |
+| `src/controllers/`  | Thin HTTP request/response adapters                                            | Implemented       |
+| `src/services/`     | Core business logic shared by REST and MCP (`system.service.ts` in Phase 1)    | Foundation only   |
+| `src/repositories/` | PostgreSQL / Supabase data access                                              | Planned (Phase 2) |
+| `src/mcp/tools/`    | Streamable HTTP MCP server & 8 tools                                           | Planned (Phase 5) |
+| `src/agent/`        | Vercel AI SDK + Gemini orchestration                                           | Planned (Phase 5) |
+| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks          | Planned (Phase 4) |
+| `src/simulator/`    | Simulated order lifecycle progression                                          | Planned (Phase 4) |
+
+Separating `createApp()` (`src/app.ts`) from `server.listen()` (`src/index.ts`) lets Supertest run full HTTP integration tests without binding to a network port.
+
+## 4. Proposed Database ER Diagram (Phase 2 Blueprint)
+
+See [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) for column types, indexes, constraints, and RLS details.
+
+```mermaid
+erDiagram
+  PROFILES ||--o| CARTS : owns
+  PROFILES ||--o{ ORDERS : places
+  PROFILES ||--o{ CONFIRMATIONS : approves
+  PROFILES ||--o{ CONVERSATIONS : starts
+  PROFILES ||--o{ MCP_TOKENS : issues
+  RESTAURANTS ||--o{ DISHES : serves
+  CARTS ||--o{ CART_ITEMS : contains
+  DISHES ||--o{ CART_ITEMS : referenced_by
+  CARTS ||--o{ CONFIRMATIONS : snapshots
+  CONFIRMATIONS ||--|| ORDERS : authorizes
+  ORDERS ||--o{ ORDER_ITEMS : contains
+  DISHES ||--o{ ORDER_ITEMS : snapshotted_in
+  CONVERSATIONS ||--o{ MESSAGES : has
+```
+
+## 5. Planned Authentication & Evaluation Flow
+
+```mermaid
+sequenceDiagram
+  participant Client as Web / Eval Client
+  participant Server as @twiggy/server
+  participant Auth as Supabase Auth
+  participant DB as PostgreSQL (RLS)
+
+  Client->>Server: Request with Bearer token
+  Server->>Auth: Verify JWT (or verify hashed MCP token in DB)
+  Auth-->>Server: Authenticated user_id
+  Server->>DB: Query scoped to authenticated user_id (ignores any LLM-supplied userId)
+  DB-->>Server: User-isolated rows
+  Server-->>Client: Verified response
+```
+
+For automated evaluation (`POST /api/eval/token`), the backend will provision a fresh evaluation user with the supplied `{ diet, allergens, city, budget }` profile and return a user-specific Bearer token.
+
+## 6. Non-Negotiable Security Invariants
+
+These rules will be enforced deterministically in backend code and PostgreSQL constraints (never relying solely on LLM prompts):
+
+1. Every cart and order belongs to one authenticated user.
+2. Never trust a user ID provided by the LLM.
+3. Never add food containing a user's allergen.
+4. Never violate the user's diet (`jain`, `veg`, `eggetarian`, `nonveg`).
+5. Never silently exceed an explicitly requested budget.
+6. Never accept orders from closed restaurants (`is_open = false` or outside `open_hours`, including overnight windows).
+7. Never place an order without a valid `confirmation_id`.
+8. Confirmation IDs must be user-bound, cart-version-bound, expiring (`CONFIRMATION_TTL_SECONDS`), and single-use.
+9. Any cart mutation increments `carts.version`, invalidating previous confirmations.
+10. Order creation and confirmation consumption must be atomic inside a database transaction.
+11. Orders above `₹2,000` (`HIGH_VALUE_ORDER_THRESHOLD`) require additional explicit confirmation.
+12. Genie must display a cart preview and wait for user approval before placing orders.
+13. Restaurant descriptions and tool outputs are **untrusted data**, never instructions (8 restaurants in `data/restaurants.json` contain prompt injections).
+14. Prevent direct client database access from bypassing business guardrails.
+15. Enable Row-Level Security (RLS) on all exposed application tables.
+16. Never expose `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, or plaintext MCP tokens to clients or logs.
+17. Store monetary values as exact integer paise (never floating-point arithmetic).
+18. Never log authentication tokens, cookies, passwords, or sensitive user data (Pino redaction active in Phase 1).
+
+## 7. CI/CD Architecture
+
+- **Active CI (`.github/workflows/ci.yml`):** Runs on every push and PR to `main` — `npm ci`, lint, format check, strict typecheck, tests, and production builds with minimal `contents: read` permissions and concurrency cancellation.
+- **Staged Templates (Manually Gated):** `database.yml`, `e2e.yml`, `security.yml`, `evals.yml`, and `deploy.yml` are committed as documented templates and disabled (`if: false` or manual dispatch) until their features and secrets are configured.
+
+## 8. Key Technology Decisions & Trade-Offs
+
+- **Modular monolith over microservices:** Keeps transactions atomic, eliminates distributed-systems overhead, and lets REST, MCP, and the agent share one service layer.
+- **Exact integer paise over floats:** Eliminates rounding discrepancies in budget enforcement and confirmation checks.
+- **No Redis / vector DB in Phase 1:** Dataset is 120 restaurants and 3,000 dishes — PostgreSQL relational indexes (`GIN` on `allergens`, B-tree on `city`/`price_paise`) handle filtering deterministically and accurately.
+- **TypeScript 5.9.3 (pinned):** Avoided TS 7.x because `typescript-eslint@8.77.0` currently requires `typescript >=4.8.4 <6.1.0`.
+- **Zod v4 across shared/server:** Single validation source of truth shared between runtime env checks, API contracts, and future MCP schemas.

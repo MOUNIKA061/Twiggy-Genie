@@ -1,0 +1,37 @@
+name: Deploy Production (Template - Disabled)
+
+# Do NOT enable until:
+# 1. CI required checks are enforced on main branch protection.
+# 2. Vercel and Railway projects + GitHub Secrets are configured.
+# 3. Direct Vercel/Railway Git auto-deploy integrations are disabled to prevent duplicate deployments.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: 'Type DEPLOY to confirm manual production deployment'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-placeholder:
+    name: Pending Hosting Projects & Secrets
+    if: false # Remove only after Vercel, Railway, Supabase migration secrets, and smoke tests are ready.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Planned deployment sequence
+        run: |
+          echo "1. Gate on CI workflow passing on main"
+          echo "2. Apply reviewed Supabase migrations only (never reset production)"
+          echo "3. Deploy backend (@twiggy/server) to Railway"
+          echo "4. Deploy frontend (@twiggy/web) to Vercel"
+          echo "5. Run post-deployment smoke tests: /health, /ready, /api/v1/status, /mcp"

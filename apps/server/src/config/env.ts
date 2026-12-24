@@ -1,0 +1,86 @@
+import {
+  DEFAULT_CONFIRMATION_TTL_SECONDS,
+  DEFAULT_HIGH_VALUE_ORDER_THRESHOLD_INR,
+} from '@twiggy/shared';
+import { z } from 'zod';
+
+const optionalString = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().min(1).optional(),
+);
+
+const optionalUrl = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().url().optional(),
+);
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+
+  FRONTEND_URL: z.string().trim().url().default('http://localhost:5173'),
+  PUBLIC_BACKEND_URL: z.string().trim().url().default('http://localhost:4000'),
+
+  SUPABASE_URL: optionalUrl,
+  SUPABASE_PUBLISHABLE_KEY: optionalString,
+  SUPABASE_SECRET_KEY: optionalString,
+
+  GEMINI_API_KEY: optionalString,
+  GEMINI_MODEL: optionalString,
+
+  CONFIRMATION_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(30)
+    .max(3600)
+    .default(DEFAULT_CONFIRMATION_TTL_SECONDS),
+  HIGH_VALUE_ORDER_THRESHOLD: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(100000)
+    .default(DEFAULT_HIGH_VALUE_ORDER_THRESHOLD_INR),
+
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).default(120),
+});
+
+export type EnvConfig = z.infer<typeof envSchema>;
+
+export class EnvValidationError extends Error {
+  public readonly issues: ReadonlyArray<{ path: string; message: string }>;
+
+  constructor(issues: ReadonlyArray<{ path: string; message: string }>) {
+    const summary = issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ');
+    super(`Invalid environment configuration: ${summary}`);
+    this.name = 'EnvValidationError';
+    this.issues = issues;
+  }
+}
+
+/**
+ * Validates runtime environment variables without echoing raw values so secrets
+ * can never leak through startup errors.
+ */
+export function parseEnv(rawEnv: Record<string, string | undefined>): EnvConfig {
+  const result = envSchema.safeParse(rawEnv);
+
+  if (!result.success) {
+    const issues = result.error.issues.map((issue) => ({
+      path: issue.path.join('.') || 'env',
+      message: issue.message,
+    }));
+    throw new EnvValidationError(issues);
+  }
+
+  return result.data;
+}
+
+export function isSupabaseConfigured(env: EnvConfig): boolean {
+  return Boolean(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
+}
+
+export function isGeminiConfigured(env: EnvConfig): boolean {
+  return Boolean(env.GEMINI_API_KEY && env.GEMINI_MODEL);
+}
