@@ -6,9 +6,13 @@ import { ForgotPasswordPage } from '../pages/ForgotPasswordPage.js';
 import { HomePage } from '../pages/HomePage.js';
 import { LoginPage } from '../pages/LoginPage.js';
 import { OnboardingPage } from '../pages/OnboardingPage.js';
+import { OrderDetailPage } from '../pages/OrderDetailPage.js';
+import { OrdersPage } from '../pages/OrdersPage.js';
 import { PlaceholderPage } from '../pages/PlaceholderPage.js';
 import { ProfilePage } from '../pages/ProfilePage.js';
 import { ResetPasswordPage } from '../pages/ResetPasswordPage.js';
+import { RestaurantMenuPage } from '../pages/RestaurantMenuPage.js';
+import { RestaurantsPage } from '../pages/RestaurantsPage.js';
 import { SignupPage } from '../pages/SignupPage.js';
 
 export function AppRoutes() {
@@ -21,6 +25,10 @@ export function AppRoutes() {
         <Route path="signup" element={<SignupPage />} />
         <Route path="forgot-password" element={<ForgotPasswordPage />} />
         <Route path="reset-password" element={<ResetPasswordPage />} />
+
+        {/* Public catalogue browsing */}
+        <Route path="restaurants" element={<RestaurantsPage />} />
+        <Route path="restaurants/:id" element={<RestaurantMenuPage />} />
 
         {/* Authenticated route (allows incomplete profile) */}
         <Route
@@ -79,12 +87,7 @@ export function AppRoutes() {
           path="orders"
           element={
             <ProtectedRoute>
-              <PlaceholderPage
-                title="Your Orders"
-                route="/orders"
-                phase="Planned · Phase 4 (Commerce API)"
-                description="Order history and active delivery tracking backed by transactional PostgreSQL tables."
-              />
+              <OrdersPage />
             </ProtectedRoute>
           }
         />
@@ -92,12 +95,7 @@ export function AppRoutes() {
           path="orders/:orderId"
           element={
             <ProtectedRoute>
-              <PlaceholderPage
-                title="Order Details"
-                route="/orders/:orderId"
-                phase="Planned · Phase 4 (Commerce API)"
-                description="Live order status simulation, item breakdown, and cancellation controls."
-              />
+              <OrderDetailPage />
             </ProtectedRoute>
           }
         />

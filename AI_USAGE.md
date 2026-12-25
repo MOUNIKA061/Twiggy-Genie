@@ -101,3 +101,20 @@ This document records actual AI assistance used during development.
 
 - Real email delivery through Brevo Custom SMTP is **pending** manual Supabase Dashboard configuration and live inbox verification.
 - Zero new dependencies or migrations were added; no Brevo keys are stored in app `.env` files.
+
+## Phase 4 — Commerce API, Deterministic Guardrails, Atomic Checkout & Order Lifecycle (2026-12-26)
+
+### Task Performed
+
+- Generated one minimal migration (`supabase/migrations/20261225225731_atomic_checkout_and_order_rpc.sql`) defining `SECURITY INVOKER` backend-only RPCs `public.place_order_atomic` and `public.cancel_order_atomic` with `search_path = ''`, deterministic row locking (`confirmations -> carts -> profiles -> restaurants -> dishes`), and `REVOKE ALL` from `PUBLIC, anon, authenticated`.
+- Added shared commerce Zod schemas, DTOs, and city fallback coordinates (`packages/shared/src/schemas/commerce.ts`).
+- Implemented reusable guardrails (`openingHours.ts` with `Asia/Kolkata` + overnight windows, `dietAllergen.ts` refusing unknown/missing allergens), Haversine ETA service (`eta.service.ts`), restart-safe lifecycle simulator (`orderLifecycle.ts`), and modular commerce repositories/services/controllers (`catalog`, `cart`, `order`) without Express dependencies in business logic.
+- Implemented server-side high-value (`> ₹2,000`) challenge approval (`POST /api/orders/confirmations/:id/approve-high-value`) using SHA-256 + `timingSafeEqual`.
+- Added minimal working manual React commerce UI (`/restaurants`, `/restaurants/:id`, live `CartPanel`, `/orders`, `/orders/:orderId`).
+- Added unit tests (`guardrails-eta.test.ts`), integration tests (`commerce.test.ts`), and 8 new pgTAP assertions (`supabase/tests/commerce_rpc_test.sql`).
+- Documented API contracts and Phase 5 MCP tool mapping in `docs/COMMERCE_API.md`.
+
+### Known Limitations
+
+- The new RPC migration (`20261225225731_atomic_checkout_and_order_rpc.sql`) has **not** been applied to Supabase Cloud yet (awaiting developer approval).
+- Real PostgreSQL concurrency/rollback tests in `supabase/tests/commerce_rpc_test.sql` require GitHub Actions (`Database Validation`) because Docker is unavailable locally.

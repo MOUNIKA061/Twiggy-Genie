@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 3.1 — Brevo Transactional Email Integration (Local Implementation Complete).** Branded Supabase email templates, verification-pending resend flow with 60s cooldown, expired-link handling, and Brevo Custom SMTP documentation are complete. Real email delivery verification requires configuring Brevo SMTP credentials inside Supabase Cloud Dashboard (see [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md)). Commerce APIs, MCP transport (`/mcp`), and the Genie AI agent remain planned for Phase 4+.
+> **Current status:** **Phase 4 — Commerce API, Deterministic Guardrails, Atomic Checkout & Order Lifecycle (Local Implementation Complete).** Restaurant/menu discovery, IST availability (overnight hours), Haversine ETA, diet/allergen guardrails, single-restaurant cart, order preview, high-value server-side challenge, atomic checkout/cancel RPC migration, restart-safe order lifecycle simulator, and minimal manual React commerce UI are implemented. Applying the new RPC migration (`20261225225731_atomic_checkout_and_order_rpc.sql`) to Supabase Cloud requires explicit review & approval. MCP Streamable HTTP transport (`/mcp`) and Genie AI agent remain planned for Phase 5.
 
 ## Technology Stack
 
@@ -155,6 +155,7 @@ Response: `{"token":"twg_mcp_..."}`
 - [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) — Phase 1 implemented tests and future test matrix
 - [docs/DOCKER_SETUP.md](docs/DOCKER_SETUP.md) — Container architecture, multi-stage builds, ports, and Docker CI
 - [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md) — Brevo Custom SMTP setup, branded templates, redirect URLs, and troubleshooting
+- [docs/COMMERCE_API.md](docs/COMMERCE_API.md) — Phase 4 commerce endpoints, guardrails, atomic checkout, ETA, and Phase 5 MCP tool mapping
 - [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during Phase 1
 
 ## Planned Deployment (Not Active in Phase 1)

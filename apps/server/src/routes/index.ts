@@ -1,19 +1,27 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { API_PATHS } from '@twiggy/shared';
+import { API_PATHS, COMMERCE_API_PATHS } from '@twiggy/shared';
 import { Router } from 'express';
 import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
+import { createCartController } from '../controllers/cart.controller.js';
+import { createCatalogController } from '../controllers/catalog.controller.js';
 import { createEvalController } from '../controllers/eval.controller.js';
 import { createMcpTokenController } from '../controllers/mcpToken.controller.js';
+import { createOrderController } from '../controllers/order.controller.js';
 import { createProfileController } from '../controllers/profile.controller.js';
 import { createSystemController } from '../controllers/system.controller.js';
-import { createRequireAuth, type SupabaseJwtVerifier } from '../middleware/auth.js';
+import {
+  createOptionalAuth,
+  createRequireAuth,
+  type SupabaseJwtVerifier,
+} from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import type { EvalUserProvisioner } from '../services/evalAuth.service.js';
 
 export interface RouteDependencies {
   verifyJwt?: SupabaseJwtVerifier;
   createUserClient?: (accessToken: string) => SupabaseClient;
+  getAnonClient?: () => SupabaseClient;
   getAdminClient?: () => SupabaseClient;
   getEvalProvisioner?: (adminClient: SupabaseClient) => EvalUserProvisioner;
 }
@@ -22,6 +30,18 @@ export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependen
   const router = Router();
   const systemController = createSystemController(env);
   const profileController = createProfileController();
+  const catalogController = createCatalogController({
+    env,
+    ...(deps.getAnonClient ? { getAnonClient: deps.getAnonClient } : {}),
+  });
+  const cartController = createCartController({
+    env,
+    ...(deps.getAdminClient ? { getAdminClient: deps.getAdminClient } : {}),
+  });
+  const orderController = createOrderController({
+    env,
+    ...(deps.getAdminClient ? { getAdminClient: deps.getAdminClient } : {}),
+  });
   const mcpTokenController = createMcpTokenController({
     env,
     ...(deps.getAdminClient ? { getAdminClient: deps.getAdminClient } : {}),
@@ -39,6 +59,12 @@ export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependen
     ...(deps.createUserClient ? { createUserClient: deps.createUserClient } : {}),
   });
 
+  const optionalAuth = createOptionalAuth({
+    env,
+    ...(deps.verifyJwt ? { verifyJwt: deps.verifyJwt } : {}),
+    ...(deps.createUserClient ? { createUserClient: deps.createUserClient } : {}),
+  });
+
   const evalRateLimiter = createRateLimiter({
     windowMs: env.EVAL_RATE_LIMIT_WINDOW_MS,
     limit: env.EVAL_RATE_LIMIT_MAX_REQUESTS,
@@ -49,9 +75,38 @@ export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependen
   router.get(API_PATHS.ready, systemController.ready);
   router.get(API_PATHS.status, systemController.status);
 
+  // Public restaurant/menu/dish discovery (enriched when Bearer JWT is provided)
+  router.get(COMMERCE_API_PATHS.restaurants, optionalAuth, catalogController.listRestaurants);
+  router.get(
+    `${COMMERCE_API_PATHS.restaurants}/:id`,
+    optionalAuth,
+    catalogController.getRestaurant,
+  );
+  router.get(`${COMMERCE_API_PATHS.restaurants}/:id/menu`, optionalAuth, catalogController.getMenu);
+  router.get(`${COMMERCE_API_PATHS.dishes}/:id`, optionalAuth, catalogController.getDish);
+
   // Authenticated profile management
   router.get(API_PATHS.profile, requireAuth, profileController.getProfile);
   router.patch(API_PATHS.profile, requireAuth, profileController.updateProfile);
+
+  // Authenticated cart management
+  router.get(COMMERCE_API_PATHS.cart, requireAuth, cartController.get);
+  router.post(COMMERCE_API_PATHS.cartItems, requireAuth, cartController.addItem);
+  router.patch(`${COMMERCE_API_PATHS.cartItems}/:dishId`, requireAuth, cartController.updateItem);
+  router.delete(`${COMMERCE_API_PATHS.cartItems}/:dishId`, requireAuth, cartController.removeItem);
+  router.delete(COMMERCE_API_PATHS.cart, requireAuth, cartController.clear);
+
+  // Authenticated checkout & order lifecycle
+  router.post(COMMERCE_API_PATHS.orderPreview, requireAuth, orderController.preview);
+  router.post(
+    `${COMMERCE_API_PATHS.approveHighValue}/:id/approve-high-value`,
+    requireAuth,
+    orderController.approveHighValue,
+  );
+  router.post(COMMERCE_API_PATHS.orders, requireAuth, orderController.place);
+  router.get(COMMERCE_API_PATHS.orders, requireAuth, orderController.list);
+  router.get(`${COMMERCE_API_PATHS.orders}/:id`, requireAuth, orderController.get);
+  router.post(`${COMMERCE_API_PATHS.orders}/:id/cancel`, requireAuth, orderController.cancel);
 
   // Authenticated MCP token management (per-user opaque tokens)
   router.post(API_PATHS.mcpToken, requireAuth, mcpTokenController.create);

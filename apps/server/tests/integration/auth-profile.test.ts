@@ -257,7 +257,7 @@ describe('Auth middleware and profile endpoints', () => {
 
     expect(status.status).toBe(200);
     expect(status.body.data.capabilities.authenticationEnabled).toBe(true);
-    expect(status.body.data.capabilities.commerceApiEnabled).toBe(false);
+    expect(status.body.data.capabilities.commerceApiEnabled).toBe(true);
     expect(status.body.data.capabilities.mcpServerEnabled).toBe(false);
     expect(status.body.data.capabilities.genieAgentEnabled).toBe(false);
   });

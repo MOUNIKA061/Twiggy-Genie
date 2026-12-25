@@ -148,3 +148,35 @@ export function createRequireAuth(options: RequireAuthOptions): RequestHandler {
     }
   };
 }
+
+/**
+ * Optional auth middleware for public catalogue routes: attaches req.auth and
+ * req.supabase when a valid Bearer JWT is supplied, and silently proceeds as
+ * anonymous otherwise (never blocking public browsing).
+ */
+export function createOptionalAuth(options: RequireAuthOptions): RequestHandler {
+  const verifyJwt = options.verifyJwt ?? createSupabaseJwtVerifier(options.env);
+  const createUserClient =
+    options.createUserClient ?? ((token: string) => createUserSupabaseClient(options.env, token));
+
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    const header = req.header('authorization');
+    if (!header) {
+      next();
+      return;
+    }
+
+    try {
+      const token = extractBearerToken(header);
+      const verified = await verifyJwt(token);
+      req.auth = verified.user;
+      if (isSupabaseConfigured(options.env) || options.createUserClient) {
+        req.supabase = createUserClient(verified.accessToken);
+      }
+    } catch {
+      // Public catalogue browsing stays available if optional auth fails.
+    }
+
+    next();
+  };
+}
