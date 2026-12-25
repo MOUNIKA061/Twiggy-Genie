@@ -48,6 +48,8 @@ describe('Twiggy server integration', () => {
     expect(parsed.mode).toBe('shell');
     expect(parsed.dependencies.supabase.configured).toBe(false);
     expect(parsed.dependencies.supabase.status).toBe('not_configured');
+    expect(parsed.dependencies.database.configured).toBe(false);
+    expect(parsed.dependencies.database.status).toBe('not_configured');
     expect(parsed.dependencies.gemini.configured).toBe(false);
     expect(parsed.dependencies.gemini.status).toBe('not_configured');
   });

@@ -22,7 +22,10 @@
     "format:check": "prettier --check .",
     "typecheck": "npm run build --workspace=@twiggy/shared && npm run typecheck --workspace=@twiggy/shared && npm run typecheck --workspace=@twiggy/server && npm run typecheck --workspace=@twiggy/web",
     "test": "npm run build --workspace=@twiggy/shared && vitest run",
-    "test:integration": "npm run build --workspace=@twiggy/shared && vitest run apps/server/tests/integration"
+    "test:integration": "npm run build --workspace=@twiggy/shared && vitest run apps/server/tests/integration",
+    "db:seed:validate": "npm run build --workspace=@twiggy/shared && npm exec --workspace=@twiggy/server -- tsx ../../scripts/seed.ts --validate-only",
+    "db:seed": "npm run build --workspace=@twiggy/shared && npm exec --workspace=@twiggy/server -- tsx ../../scripts/seed.ts",
+    "db:verify": "npm run build --workspace=@twiggy/shared && npm exec --workspace=@twiggy/server -- tsx ../../scripts/verify-db.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -34,6 +37,7 @@
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.15.1",
     "prettier": "3.10.3",
+    "supabase": "3.8.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"

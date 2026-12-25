@@ -44,5 +44,8 @@ jobs:
       - name: Run automated tests
         run: npm run test
 
+      - name: Validate dataset for seeding
+        run: npm run db:seed:validate
+
       - name: Build all workspaces
         run: npm run build

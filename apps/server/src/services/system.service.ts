@@ -8,12 +8,13 @@ import {
   type StatusResponse,
 } from '@twiggy/shared';
 import { isGeminiConfigured, isSupabaseConfigured, type EnvConfig } from '../config/env.js';
+import { createAnonSupabaseClient } from '../db/supabase.js';
 
 export const SERVICE_NAME = 'twiggy-server';
 export const SERVICE_VERSION = '0.1.0';
-export const CURRENT_PHASE = 'phase-1-foundation';
+export const CURRENT_PHASE = 'phase-2-database-foundation';
 
-async function checkSupabaseReachability(
+async function checkSupabaseAuthHealth(
   supabaseUrl: string,
   publishableKey: string,
 ): Promise<DependencyCheck> {
@@ -33,23 +34,54 @@ async function checkSupabaseReachability(
       return {
         status: 'ready',
         configured: true,
-        message: 'Supabase endpoint responded successfully',
+        message: 'Supabase Auth health endpoint responded successfully',
       };
     }
 
     return {
       status: 'unavailable',
       configured: true,
-      message: `Supabase health check returned HTTP ${response.status}`,
+      message: `Supabase Auth health check returned HTTP ${response.status}`,
     };
   } catch {
     return {
       status: 'unavailable',
       configured: true,
-      message: 'Supabase endpoint could not be reached',
+      message: 'Supabase Auth endpoint could not be reached',
     };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+/**
+ * Performs a real lightweight read against public.restaurants using the anon
+ * key (never bypassing RLS) so readiness accurately reflects schema & DB access.
+ */
+async function checkDatabaseConnectivity(env: EnvConfig): Promise<DependencyCheck> {
+  try {
+    const client = createAnonSupabaseClient(env);
+    const { error } = await client.from('restaurants').select('id', { head: true, count: 'exact' });
+
+    if (error) {
+      return {
+        status: 'unavailable',
+        configured: true,
+        message: `Database query failed (${error.code || 'DB_ERROR'}): ensure migrations are applied`,
+      };
+    }
+
+    return {
+      status: 'ready',
+      configured: true,
+      message: 'PostgreSQL reachable and public.restaurants readable',
+    };
+  } catch {
+    return {
+      status: 'unavailable',
+      configured: true,
+      message: 'Database connectivity check threw an error',
+    };
   }
 }
 
@@ -68,14 +100,24 @@ export async function getReadinessStatus(env: EnvConfig): Promise<ReadyResponse>
   const geminiConfigured = isGeminiConfigured(env);
 
   let supabase: DependencyCheck;
+  let database: DependencyCheck;
+
   if (!supabaseConfigured || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
     supabase = {
       status: 'not_configured',
       configured: false,
       message: 'Supabase URL or publishable key is not configured',
     };
+    database = {
+      status: 'not_configured',
+      configured: false,
+      message: 'Database check skipped because Supabase is not configured',
+    };
   } else {
-    supabase = await checkSupabaseReachability(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY);
+    [supabase, database] = await Promise.all([
+      checkSupabaseAuthHealth(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY),
+      checkDatabaseConnectivity(env),
+    ]);
   }
 
   const gemini: DependencyCheck = geminiConfigured
@@ -91,13 +133,15 @@ export async function getReadinessStatus(env: EnvConfig): Promise<ReadyResponse>
       };
 
   const fullyConfigured = supabaseConfigured && geminiConfigured;
-  const ready = supabase.status === 'ready' && gemini.status === 'ready';
+  const ready =
+    supabase.status === 'ready' && database.status === 'ready' && gemini.status === 'ready';
 
   return {
     ready,
     mode: fullyConfigured ? 'configured' : 'shell',
     dependencies: {
       supabase,
+      database,
       gemini,
     },
     timestamp: new Date().toISOString(),
@@ -111,8 +155,8 @@ export function getServiceStatus(env: EnvConfig): StatusResponse {
     phase: CURRENT_PHASE,
     environment: env.NODE_ENV,
     capabilities: {
-      // Phase 1 ships only the application shell; no fake database/auth/AI capabilities.
-      databaseConnected: false,
+      // Updated to reflect implemented runtime status; DB endpoints/auth/MCP remain Phase 3+.
+      databaseConnected: isSupabaseConfigured(env),
       authenticationEnabled: false,
       commerceApiEnabled: false,
       mcpServerEnabled: false,

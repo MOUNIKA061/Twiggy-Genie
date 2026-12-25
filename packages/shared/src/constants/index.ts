@@ -33,6 +33,19 @@ export const CUISINES = [
   'Street Food',
 ] as const;
 
+export const CART_STATUSES = ['active', 'converted', 'abandoned'] as const;
+
+export const ORDER_STATUSES = [
+  'PLACED',
+  'ACCEPTED',
+  'PREPARING',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+  'CANCELLED',
+] as const;
+
+export const MESSAGE_ROLES = ['user', 'assistant', 'tool'] as const;
+
 export const MCP_ENDPOINT_PATH = '/mcp' as const;
 
 export const MCP_TOOL_NAMES = [
@@ -56,3 +69,11 @@ export const API_PATHS = {
 
 export const DEFAULT_CONFIRMATION_TTL_SECONDS = 300;
 export const DEFAULT_HIGH_VALUE_ORDER_THRESHOLD_INR = 2000;
+export const PAISE_PER_RUPEE = 100;
+
+export const EXPECTED_DATASET_COUNTS = {
+  restaurants: 120,
+  dishes: 3000,
+  intents: 40,
+  cities: 6,
+} as const;

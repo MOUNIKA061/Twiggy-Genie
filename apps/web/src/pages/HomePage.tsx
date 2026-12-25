@@ -162,13 +162,23 @@ export function HomePage() {
               ) : readinessQuery.isSuccess ? (
                 <ul className="space-y-2">
                   <li className="flex items-center justify-between gap-2">
-                    <span>Supabase</span>
+                    <span>Supabase Auth</span>
                     <Badge
                       variant={statusBadgeVariant(
                         readinessQuery.data.data.dependencies.supabase.status,
                       )}
                     >
                       {readinessQuery.data.data.dependencies.supabase.status}
+                    </Badge>
+                  </li>
+                  <li className="flex items-center justify-between gap-2">
+                    <span>PostgreSQL</span>
+                    <Badge
+                      variant={statusBadgeVariant(
+                        readinessQuery.data.data.dependencies.database.status,
+                      )}
+                    >
+                      {readinessQuery.data.data.dependencies.database.status}
                     </Badge>
                   </li>
                   <li className="flex items-center justify-between gap-2">

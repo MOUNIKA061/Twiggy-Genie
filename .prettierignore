@@ -4,6 +4,7 @@ build
 coverage
 package-lock.json
 data/
+supabase/config.jsonc
 *.tsbuildinfo
 .env
 .env.*

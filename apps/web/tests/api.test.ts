@@ -49,6 +49,7 @@ describe('web shared imports and API client', () => {
               mode: 'shell',
               dependencies: {
                 supabase: { status: 'not_configured', configured: false, message: 'unset' },
+                database: { status: 'not_configured', configured: false, message: 'unset' },
                 gemini: { status: 'not_configured', configured: false, message: 'unset' },
               },
               timestamp: '2026-12-24T08:00:00.000Z',

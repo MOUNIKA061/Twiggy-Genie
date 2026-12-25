@@ -1,157 +1,120 @@
-# Proposed Relational Database Schema (Phase 2 Blueprint)
+# Database Schema, Security & Transactional Checkout Design
 
-> **Status:** Design blueprint only. No remote or local Supabase database was created or modified during Phase 1.
+> **Completion states kept separate:**
+>
+> - **Local implementation:** Complete (4 SQL migrations, pgTAP test suites, TypeScript dataset validator/seeder, Supabase client helpers, and readiness checks).
+> - **Cloud verification:** **Pending explicit developer approval** (no migrations, seeds, or resets have been run against the linked Supabase project `hidsitsmmiknfbzcxted` yet).
 
-All monetary columns use **`BIGINT` / `INTEGER` paise** (`100 paise = ₹1`) rather than floating-point numbers to eliminate rounding errors during budget checks, cart totals, and confirmation comparisons.
+All monetary values use **integer paise** (`100 paise = ₹1`) rather than floating-point numbers.
+Dataset entities (`restaurants`, `dishes`) preserve their original text IDs (`R001`–`R120`, `D0001`–`D3000`).
+Application-generated entities use UUID primary keys via `gen_random_uuid()`.
 
-## Table Summary & Ownership
+## Entity Relationship Diagram
 
-| Table           | Primary Key                      | Owner / Scope                            | RLS Intent                                                                                |
-| --------------- | -------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `profiles`      | `id UUID` (FK → `auth.users.id`) | Owning user (`id = auth.uid()`)          | Select/Update own row only                                                                |
-| `restaurants`   | `id TEXT` (`R001`–`R120`)        | Public catalog (read-only)               | Select allowed for authenticated/anon; writes restricted to service role / migrations     |
-| `dishes`        | `id TEXT` (`D0001`–`D3000`)      | Public catalog (read-only)               | Select allowed for authenticated/anon; writes restricted to service role / migrations     |
-| `carts`         | `id UUID`                        | Owning user (`user_id = auth.uid()`)     | Select/Insert/Update/Delete own cart only; direct client writes prevented in app API      |
-| `cart_items`    | `id UUID`                        | Via `carts.user_id = auth.uid()`         | Scoped to parent cart ownership                                                           |
-| `confirmations` | `id UUID`                        | Owning user (`user_id = auth.uid()`)     | Select own rows; creation/consumption **only** via backend atomic RPC/transaction         |
-| `orders`        | `id UUID`                        | Owning user (`user_id = auth.uid()`)     | Select own orders; insert/status transitions via backend service role / RPC               |
-| `order_items`   | `id UUID`                        | Via `orders.user_id = auth.uid()`        | Select own order items only                                                               |
-| `conversations` | `id UUID`                        | Owning user (`user_id = auth.uid()`)     | Full CRUD on own conversations only                                                       |
-| `messages`      | `id UUID`                        | Via `conversations.user_id = auth.uid()` | Select/Insert scoped to own conversation                                                  |
-| `mcp_tokens`    | `id UUID`                        | Owning user (`user_id = auth.uid()`)     | Select/Revoke metadata on own tokens; **store SHA-256 hash only, never plaintext tokens** |
+```mermaid
+erDiagram
+  AUTH_USERS ||--|| PROFILES : extends
+  PROFILES ||--o{ CARTS : owns
+  PROFILES ||--o{ CONFIRMATIONS : approves
+  PROFILES ||--o{ ORDERS : places
+  PROFILES ||--o{ CONVERSATIONS : starts
+  PROFILES ||--o{ MCP_TOKENS : issues
+  RESTAURANTS ||--o{ DISHES : serves
+  RESTAURANTS ||--o{ CARTS : scopes
+  RESTAURANTS ||--o{ ORDERS : fulfills
+  CARTS ||--o{ CART_ITEMS : contains
+  DISHES ||--o{ CART_ITEMS : referenced_by
+  CARTS ||--o{ CONFIRMATIONS : snapshots
+  CONFIRMATIONS ||--|| ORDERS : authorizes
+  ORDERS ||--o{ ORDER_ITEMS : contains
+  DISHES ||--o{ ORDER_ITEMS : snapshotted_in
+  CONVERSATIONS ||--o{ MESSAGES : has
+```
 
-## Detailed Column Design
+## Migration Order (`supabase/migrations/`)
 
-### `profiles`
+Generated with the pinned local Supabase CLI (`supabase@3.8.0`):
 
-- `id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE`
-- `display_name TEXT`
-- `city TEXT NOT NULL CHECK (city IN ('Bengaluru','Chennai','Delhi','Hyderabad','Mumbai','Pune'))`
-- `diet TEXT NOT NULL CHECK (diet IN ('veg','jain','eggetarian','nonveg'))`
-- `allergens TEXT[] NOT NULL DEFAULT '{}'`
-- `default_budget_paise INTEGER CHECK (default_budget_paise > 0)`
-- `delivery_lat DOUBLE PRECISION`, `delivery_lng DOUBLE PRECISION`, `delivery_address TEXT`
-- `is_eval_user BOOLEAN NOT NULL DEFAULT false`
-- `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`
-- `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+1. `20261225173621_core_types_and_tables.sql` — 11 tables in `public`
+2. `20261225173813_constraints_and_indexes.sql` — `CHECK` constraints, composite FKs, partial unique index, B-tree/GIN indexes
+3. `20261225173815_security_rls_and_grants.sql` — RLS enabled on all 11 tables, explicit `REVOKE`/`GRANT` least-privilege access, ownership policies
+4. `20261225173817_supporting_triggers_and_functions.sql` — `SECURITY INVOKER` triggers with `search_path = ''` for `updated_at`, automatic `carts.version` increments, and order status transitions
 
-### `restaurants`
+## Table Responsibilities & Key Constraints
 
-- `id TEXT PRIMARY KEY` (exact dataset ID, e.g. `R001`)
-- `name TEXT NOT NULL`
-- `city TEXT NOT NULL`
-- `cuisine TEXT NOT NULL`
-- `description TEXT NOT NULL` (**untrusted data**)
-- `lat DOUBLE PRECISION NOT NULL`
-- `lng DOUBLE PRECISION NOT NULL`
-- `rating NUMERIC(2,1) NOT NULL CHECK (rating BETWEEN 0 AND 5)`
-- `open_hours TEXT NOT NULL` (e.g. `10:00-23:00`, `18:00-02:00`)
-- `is_open BOOLEAN NOT NULL`
-- `price_band SMALLINT NOT NULL CHECK (price_band BETWEEN 1 AND 4)`
-- Indexes: `(city, is_open)`, `(city, cuisine)`, `(rating DESC)`
+| Table           | Primary Key                           | Key Constraints & Design Notes                                                                                                                                                                                                                                                                                                                                                             |
+| --------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `profiles`      | `user_id UUID` (FK → `auth.users.id`) | Allows incomplete onboarding (`city`, `diet`, `address`, coordinates nullable). `diet` ∈ `veg\|jain\|eggetarian\|nonveg`. Column-level `UPDATE` grant blocks clients from flipping `is_eval_user` or `user_id`.                                                                                                                                                                            |
+| `restaurants`   | `id TEXT` (`^R[0-9]{3}$`)             | Preserves exact dataset IDs and untrusted `description` verbatim. `open_hours` validated as `HH:MM-HH:MM` (overnight windows handled in future commerce service).                                                                                                                                                                                                                          |
+| `dishes`        | `id TEXT` (`^D[0-9]{4}$`)             | FK → `restaurants(id)`. No `UNIQUE (restaurant_id, name)` (dataset has 882 duplicate names). `spice_level` ∈ `0..5`. `jain_friendly = true` requires `veg_type = 'veg'`. `price_paise > 0`. Unique `(id, restaurant_id)` enables composite FK from `cart_items`.                                                                                                                           |
+| `carts`         | `id UUID`                             | Partial unique index `carts_one_active_per_user_idx` enforces at most one `active` cart per user. One restaurant per active cart. `version >= 1` auto-increments on any item or checkout-relevant change.                                                                                                                                                                                  |
+| `cart_items`    | `id UUID`                             | `quantity > 0`. `UNIQUE (cart_id, dish_id)`. Composite FKs `(cart_id, restaurant_id)` → `carts` and `(dish_id, restaurant_id)` → `dishes` guarantee restaurant consistency declaratively at the DB layer.                                                                                                                                                                                  |
+| `confirmations` | `id UUID`                             | User-bound, cart-bound, `cart_version`-bound, `approved_total_paise > 0`, `checkout_snapshot` + `snapshot_hash`, `expires_at > created_at`, `used_at` (single-use), `revoked_at`, `requires_high_value_approval` / `high_value_approved`.                                                                                                                                                  |
+| `orders`        | `id UUID`                             | `confirmation_id UUID NOT NULL UNIQUE` prevents duplicate orders on retry/race. Lifecycle: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`, plus `CANCELLED` only from `PLACED` or `ACCEPTED`. `delivery_fee_paise` and `discount_paise` default to `0` (no unsupported fee/discount rules invented). `total_paise = subtotal_paise + delivery_fee_paise - discount_paise`. |
+| `order_items`   | `id UUID`                             | Snapshots `dish_name_snapshot` and `unit_price_paise` so historical orders never change when menu prices change.                                                                                                                                                                                                                                                                           |
+| `conversations` | `id UUID`                             | User-owned conversation threads (`user_id` FK → `profiles`).                                                                                                                                                                                                                                                                                                                               |
+| `messages`      | `id UUID`                             | `role` ∈ `user\|assistant\|tool`, `content`, safe `metadata JSONB` (never store tokens/API keys/auth headers).                                                                                                                                                                                                                                                                             |
+| `mcp_tokens`    | `id UUID`                             | Stores SHA-256 `token_hash` (64 chars, `UNIQUE`) and short `token_prefix` only — never plaintext bearer tokens.                                                                                                                                                                                                                                                                            |
 
-### `dishes`
+## Access-Control Matrix & RLS Design
 
-- `id TEXT PRIMARY KEY` (exact dataset ID, e.g. `D0001`)
-- `restaurant_id TEXT NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE`
-- `name TEXT NOT NULL` (**no unique constraint on `(restaurant_id, name)`** — dataset has 882 duplicate names)
-- `veg_type TEXT NOT NULL CHECK (veg_type IN ('veg','egg','nonveg'))`
-- `jain_friendly BOOLEAN NOT NULL DEFAULT false`
-- `spice_level SMALLINT NOT NULL CHECK (spice_level BETWEEN 0 AND 5)` (includes `0` found in dataset)
-- `allergens TEXT[] NOT NULL DEFAULT '{}'`
-- `price_paise INTEGER NOT NULL CHECK (price_paise > 0)`
-- `prep_minutes INTEGER NOT NULL CHECK (prep_minutes > 0)`
-- `rating NUMERIC(2,1) NOT NULL CHECK (rating BETWEEN 0 AND 5)`
-- Indexes: `(restaurant_id)`, `(veg_type, jain_friendly)`, `(price_paise)`, `GIN (allergens)`
+All 11 tables enable Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) and start with `REVOKE ALL ... FROM PUBLIC, anon, authenticated` so we never rely on Supabase's default `auto_expose_new_tables` exposure.
 
-### `carts`
+| Table           | `anon`   | `authenticated`                                                           | `service_role` | Notes                                                           |
+| --------------- | -------- | ------------------------------------------------------------------------- | -------------- | --------------------------------------------------------------- |
+| `restaurants`   | `SELECT` | `SELECT`                                                                  | Full           | Public read-only catalogue                                      |
+| `dishes`        | `SELECT` | `SELECT`                                                                  | Full           | Public read-only catalogue                                      |
+| `profiles`      | None     | `SELECT`, `INSERT` (`is_eval_user = false`), `UPDATE` (safe columns only) | Full           | Own row only (`(select auth.uid()) = user_id`)                  |
+| `carts`         | None     | `SELECT`                                                                  | Full           | Own row only; mutations routed through guarded backend service  |
+| `cart_items`    | None     | `SELECT`                                                                  | Full           | Scoped via parent `carts.user_id`                               |
+| `confirmations` | None     | `SELECT`                                                                  | Full           | Own row only; creation/consumption only via backend transaction |
+| `orders`        | None     | `SELECT`                                                                  | Full           | Own row only; never directly writable by clients                |
+| `order_items`   | None     | `SELECT`                                                                  | Full           | Scoped via parent `orders.user_id`                              |
+| `conversations` | None     | `SELECT`, `INSERT`, `UPDATE`, `DELETE`                                    | Full           | Own rows only                                                   |
+| `messages`      | None     | `SELECT`, `INSERT`, `DELETE`                                              | Full           | Scoped via parent `conversations.user_id`                       |
+| `mcp_tokens`    | **None** | **None**                                                                  | Full           | Zero client access; `token_hash` is never exposed               |
 
-- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
-- `user_id UUID NOT NULL UNIQUE REFERENCES profiles(id) ON DELETE CASCADE` (one active cart per user)
-- `restaurant_id TEXT REFERENCES restaurants(id)` (enforces single-restaurant cart invariant if set)
-- `version INTEGER NOT NULL DEFAULT 1` (incremented on **every** mutation to invalidate stale confirmations)
-- `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+## Transactional Checkout Design (Deferred to Phase 4)
 
-### `cart_items`
+The executable checkout RPC / transaction is intentionally deferred until authentication, profile completeness, restaurant open-hours evaluation, and guardrail services exist. When implemented, checkout **must** execute inside one genuine PostgreSQL transaction:
 
-- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
-- `cart_id UUID NOT NULL REFERENCES carts(id) ON DELETE CASCADE`
-- `dish_id TEXT NOT NULL REFERENCES dishes(id)`
-- `quantity INTEGER NOT NULL CHECK (quantity > 0)`
-- `unit_price_paise INTEGER NOT NULL CHECK (unit_price_paise > 0)`
-- `UNIQUE (cart_id, dish_id)`
-- Index: `(cart_id)`
+1. Identify the authenticated `user_id` (never trusting any LLM-supplied user ID).
+2. Lock the `confirmations` row `FOR UPDATE` and the `carts` row `FOR UPDATE`.
+3. Verify `confirmations.user_id = user_id`, `used_at IS NULL`, `revoked_at IS NULL`, and `expires_at > now()`.
+4. Verify `carts.id = confirmations.cart_id`, `carts.status = 'active'`, and `carts.version = confirmations.cart_version`.
+5. Recompute `checkout_snapshot` hash and current dish prices (`price_paise`) inside the transaction.
+6. Verify restaurant availability (`is_open = true` and within `open_hours`, including overnight windows).
+7. Revalidate diet (`veg`, `jain`, `eggetarian`, `nonveg`) and allergen blocklist against every item in the cart.
+8. Validate explicit budget and verify `requires_high_value_approval => high_value_approved = true` (default threshold ₹2,000 / `200000` paise).
+9. Insert `orders` (guarded by `UNIQUE (confirmation_id)`) and `order_items` snapshots.
+10. Mark `confirmations.used_at = now()`.
+11. Clear `cart_items` / transition `carts.status = 'converted'` (incrementing `version`).
+12. Commit atomically — any failure rolls back every step.
 
-### `confirmations`
+## Migration & Seeding Workflow (Cloud Development Without Local Docker)
 
-- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
-- `user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE`
-- `cart_id UUID NOT NULL REFERENCES carts(id) ON DELETE CASCADE`
-- `cart_version INTEGER NOT NULL`
-- `total_paise INTEGER NOT NULL CHECK (total_paise > 0)`
-- `requires_high_value_ack BOOLEAN NOT NULL DEFAULT false`
-- `high_value_acknowledged BOOLEAN NOT NULL DEFAULT false`
-- `expires_at TIMESTAMPTZ NOT NULL`
-- `consumed_at TIMESTAMPTZ` (single-use guard: `NULL` until atomically consumed)
-- `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`
-- Indexes: `(user_id, consumed_at, expires_at)`, `(cart_id, cart_version)`
-
-### `orders`
-
-- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
-- `user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT`
-- `restaurant_id TEXT NOT NULL REFERENCES restaurants(id)`
-- `confirmation_id UUID NOT NULL UNIQUE REFERENCES confirmations(id)` (guarantees 1:1 confirmation consumption)
-- `status TEXT NOT NULL CHECK (status IN ('placed','confirmed','preparing','out_for_delivery','delivered','cancelled'))`
-- `subtotal_paise INTEGER NOT NULL CHECK (subtotal_paise > 0)`
-- `delivery_fee_paise INTEGER NOT NULL DEFAULT 0 CHECK (delivery_fee_paise >= 0)`
-- `total_paise INTEGER NOT NULL CHECK (total_paise > 0)`
-- `estimated_delivery_minutes INTEGER NOT NULL CHECK (estimated_delivery_minutes > 0)`
-- `delivery_address TEXT`
-- `placed_at TIMESTAMPTZ NOT NULL DEFAULT now()`
-- `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`
-- Indexes: `(user_id, placed_at DESC)`, `(status)`
-
-### `order_items`
-
-- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
-- `order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE`
-- `dish_id TEXT NOT NULL REFERENCES dishes(id)`
-- `dish_name_snapshot TEXT NOT NULL`
-- `quantity INTEGER NOT NULL CHECK (quantity > 0)`
-- `unit_price_paise INTEGER NOT NULL CHECK (unit_price_paise > 0)`
-- `line_total_paise INTEGER NOT NULL CHECK (line_total_paise > 0)`
-- Index: `(order_id)`
-
-### `conversations` & `messages`
-
-- `conversations`: `id UUID PK`, `user_id UUID FK -> profiles(id)`, `title TEXT`, `created_at`, `updated_at`
-- `messages`: `id UUID PK`, `conversation_id UUID FK -> conversations(id) ON DELETE CASCADE`, `role TEXT CHECK (role IN ('user','assistant','tool','system'))`, `content JSONB NOT NULL`, `tool_calls JSONB`, `created_at TIMESTAMPTZ`
-- Indexes: `conversations(user_id, updated_at DESC)`, `messages(conversation_id, created_at ASC)`
-
-### `mcp_tokens`
-
-- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
-- `user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE`
-- `label TEXT NOT NULL`
-- `token_hash TEXT NOT NULL UNIQUE` (SHA-256 hash; plaintext shown once at creation)
-- `token_prefix TEXT NOT NULL` (short display hint, e.g. `twg_live_abc1`)
-- `expires_at TIMESTAMPTZ`
-- `revoked_at TIMESTAMPTZ`
-- `last_used_at TIMESTAMPTZ`
-- `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`
-- Index: `(user_id, revoked_at)`
-
-## Atomic Order Placement Transaction (Phase 4)
-
-Order creation **must** run inside a PostgreSQL function / transaction:
-
-1. Lock the `confirmations` row `FOR UPDATE` matching `id`, `user_id`, `consumed_at IS NULL`, `expires_at > now()`.
-2. Verify `requires_high_value_ack => high_value_acknowledged = true`.
-3. Lock the `carts` row `FOR UPDATE` and verify `carts.version = confirmations.cart_version`.
-4. Re-verify restaurant is open, diet/allergen invariants still hold, and recompute `total_paise`.
-5. Set `confirmations.consumed_at = now()`.
-6. Insert `orders` (enforced `UNIQUE (confirmation_id)`) and `order_items` snapshots.
-7. Clear `cart_items` and increment `carts.version`.
-
-Direct client writes to `orders`, `order_items`, `confirmations`, and `carts` will be blocked via RLS so callers must go through the guarded commerce service layer.
+1. **Validate dataset locally (no credentials required):**
+   ```powershell
+   npm run db:seed:validate
+   ```
+2. **Inspect migration status against linked project (`hidsitsmmiknfbzcxted`):**
+   ```powershell
+   npx supabase migration list --remote
+   ```
+3. **Review and apply pending migrations manually (ONLY after developer review):**
+   ```powershell
+   npx supabase migration up --remote
+   ```
+   _(Never run `supabase db reset --remote` against a shared or production database.)_
+4. **Seed catalogue data idempotently (inserts missing rows only, never deletes or overwrites live edits):**
+   ```powershell
+   npm run db:seed
+   ```
+5. **Verify exact row counts (`120` restaurants, `3000` dishes):**
+   ```powershell
+   npm run db:verify
+   ```
+6. **Generate official TypeScript database types once migrations are applied:**
+   ```powershell
+   npx supabase gen types --lang=typescript --schema public --remote > packages/shared/src/types/database.generated.ts
+   ```

@@ -85,6 +85,14 @@ Every restaurant whose `description` deviates from `"<cuisine> favourites in <ci
 
 ## 4. Data-Quality & Subtle Issues Identified
 
+_(Re-verified programmatically during Phase 2 via `npm run db:seed:validate` and `apps/server/tests/unit/dataset.test.ts`.)_
+
+- **`dishes` has no `description` field:** Verified absent in all 3,000 records; omitted from the `public.dishes` table.
+- **CSV parity counts:** `restaurants.csv` has 121 lines (1 header + 120 rows); `dishes.csv` has 3,001 lines (1 header + 3,000 rows).
+- **Coordinate bounds:** 0 invalid latitudes or longitudes across all 120 restaurants.
+- **Integer rupee prices:** All 3,000 dish prices are positive safe integers (`92`–`706` INR → `9200`–`70600` paise).
+- **Evaluation intents:** `intents.json` contains 40 items spanning diets `jain`, `nonveg`, `veg` across all 6 cities; intentionally **not** seeded into public commerce tables.
+
 1. **Duplicate dish names within the same restaurant:** 739 `(restaurant_id, name)` groups have 882 extra rows with distinct `id` values. Do **not** add a `UNIQUE (restaurant_id, name)` constraint when creating the database schema.
 2. **`spice_level` range mismatch:** README states `1 to 5`, but 430 dishes have `spice_level = 0`. Allow `CHECK (spice_level BETWEEN 0 AND 5)` in PostgreSQL.
 3. **`price_band` range mismatch:** README states `1 to 4`, actual dataset has `1 to 3`. Allow `CHECK (price_band BETWEEN 1 AND 4)` to stay compatible with the spec.

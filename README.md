@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 1 — Foundation & Application Shell.** Authentication, database migrations, Commerce APIs, MCP server tools, and Gemini AI orchestration are **not yet implemented** and will be built in subsequent phases after review.
+> **Current status:** **Phase 2 — Database Foundation (Local Implementation Complete).** SQL migrations, RLS policies, explicit least-privilege grants, dataset validation/seeding scripts, Supabase client helpers, and pgTAP tests are implemented. Cloud migration/seeding verification is **pending explicit developer approval**. Auth flows, Commerce APIs, MCP server tools, and the Genie AI agent remain planned for Phase 3+.
 
 ## Technology Stack
 
@@ -51,23 +51,34 @@ npm run dev:web
 
 ## Available Scripts
 
-| Command                    | Description                                                     |
-| -------------------------- | --------------------------------------------------------------- |
-| `npm run dev`              | Builds `@twiggy/shared` and starts server + web concurrently    |
-| `npm run dev:web`          | Builds `@twiggy/shared` and starts Vite dev server              |
-| `npm run dev:server`       | Builds `@twiggy/shared` and starts Express server in watch mode |
-| `npm run build`            | Builds `@twiggy/shared`, `@twiggy/server`, and `@twiggy/web`    |
-| `npm run lint`             | Runs ESLint across all workspaces                               |
-| `npm run format`           | Formats files with Prettier                                     |
-| `npm run format:check`     | Checks Prettier formatting without modifying files              |
-| `npm run typecheck`        | Runs strict TypeScript checks across all workspaces             |
-| `npm run test`             | Runs Vitest unit & integration tests                            |
-| `npm run test:integration` | Runs Supertest backend integration tests                        |
+| Command                    | Description                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------- |
+| `npm run dev`              | Builds `@twiggy/shared` and starts server + web concurrently                       |
+| `npm run dev:web`          | Builds `@twiggy/shared` and starts Vite dev server                                 |
+| `npm run dev:server`       | Builds `@twiggy/shared` and starts Express server in watch mode                    |
+| `npm run build`            | Builds `@twiggy/shared`, `@twiggy/server`, and `@twiggy/web`                       |
+| `npm run lint`             | Runs ESLint across all workspaces                                                  |
+| `npm run format`           | Formats files with Prettier                                                        |
+| `npm run format:check`     | Checks Prettier formatting without modifying files                                 |
+| `npm run typecheck`        | Runs strict TypeScript checks across all workspaces                                |
+| `npm run test`             | Runs Vitest unit & integration tests                                               |
+| `npm run test:integration` | Runs Supertest backend integration tests                                           |
+| `npm run db:seed:validate` | Validates `data/*.json` with Zod, checks IDs/FKs/anomalies (no credentials needed) |
+| `npm run db:seed`          | Idempotently seeds `restaurants` and `dishes` (`ignoreDuplicates: true`)           |
+| `npm run db:verify`        | Verifies live database counts (`120` restaurants, `3000` dishes)                   |
 
-**Planned scripts (not yet added because underlying tools are not implemented):**
+**Cloud database workflow (local Docker unavailable on this machine):**
+
+1. Verify linked project ref in `supabase/.temp/linked-project.json` (currently `hidsitsmmiknfbzcxted`, project `Twiggy-Genie`).
+2. Check pending migrations: `npx supabase migration list --remote`
+3. Apply reviewed migrations manually (never reset a cloud DB): `npx supabase migration up --remote`
+4. Seed catalogue data safely: `npm run db:seed`
+5. Verify counts: `npm run db:verify`
+6. Generate TypeScript DB types: `npx supabase gen types --lang=typescript --schema public --remote`
+
+**Planned scripts (not yet added):**
 
 - `npm run test:e2e` — Playwright end-to-end tests
-- Database reset/seed/pgTAP commands — Supabase CLI migrations (Phase 2)
 - Evaluation runner — `data/intents.json` end-to-end evals (Phase 5/6)
 
 ## Environment Variables

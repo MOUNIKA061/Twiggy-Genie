@@ -36,19 +36,20 @@ flowchart TB
 
 ## 3. Backend Module Responsibilities (`apps/server`)
 
-| Folder              | Responsibility                                                                 | Phase 1 Status    |
-| ------------------- | ------------------------------------------------------------------------------ | ----------------- |
-| `src/config/`       | Zod-validated environment configuration & readiness flags                      | Implemented       |
-| `src/middleware/`   | Request IDs, Pino HTTP logging, rate limiting, 404, centralized error handling | Implemented       |
-| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders    | Implemented       |
-| `src/routes/`       | Express route registration (`/health`, `/ready`, `/api/v1/status`)             | Implemented       |
-| `src/controllers/`  | Thin HTTP request/response adapters                                            | Implemented       |
-| `src/services/`     | Core business logic shared by REST and MCP (`system.service.ts` in Phase 1)    | Foundation only   |
-| `src/repositories/` | PostgreSQL / Supabase data access                                              | Planned (Phase 2) |
-| `src/mcp/tools/`    | Streamable HTTP MCP server & 8 tools                                           | Planned (Phase 5) |
-| `src/agent/`        | Vercel AI SDK + Gemini orchestration                                           | Planned (Phase 5) |
-| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks          | Planned (Phase 4) |
-| `src/simulator/`    | Simulated order lifecycle progression                                          | Planned (Phase 4) |
+| Folder              | Responsibility                                                                       | Status                 |
+| ------------------- | ------------------------------------------------------------------------------------ | ---------------------- |
+| `src/config/`       | Zod-validated environment configuration & readiness flags                            | Implemented (Phase 1)  |
+| `src/db/`           | User-scoped, anon, and server-only privileged Supabase clients (`supabase.ts`)       | Implemented (Phase 2)  |
+| `src/middleware/`   | Request IDs, Pino HTTP logging, rate limiting, 404, centralized error handling       | Implemented (Phase 1)  |
+| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders          | Implemented (Phase 1)  |
+| `src/routes/`       | Express route registration (`/health`, `/ready`, `/api/v1/status`)                   | Implemented (Phase 1)  |
+| `src/controllers/`  | Thin HTTP request/response adapters                                                  | Implemented (Phase 1)  |
+| `src/services/`     | Core business logic shared by REST and MCP (`system.service.ts` checks real DB read) | Foundation (Phase 1–2) |
+| `src/repositories/` | PostgreSQL / Supabase data access                                                    | Planned (Phase 3–4)    |
+| `src/mcp/tools/`    | Streamable HTTP MCP server & 8 tools                                                 | Planned (Phase 5)      |
+| `src/agent/`        | Vercel AI SDK + Gemini orchestration                                                 | Planned (Phase 5)      |
+| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks                | Planned (Phase 4)      |
+| `src/simulator/`    | Simulated order lifecycle progression                                                | Planned (Phase 4)      |
 
 Separating `createApp()` (`src/app.ts`) from `server.listen()` (`src/index.ts`) lets Supertest run full HTTP integration tests without binding to a network port.
 
@@ -117,8 +118,9 @@ These rules will be enforced deterministically in backend code and PostgreSQL co
 
 ## 7. CI/CD Architecture
 
-- **Active CI (`.github/workflows/ci.yml`):** Runs on every push and PR to `main` — `npm ci`, lint, format check, strict typecheck, tests, and production builds with minimal `contents: read` permissions and concurrency cancellation.
-- **Staged Templates (Manually Gated):** `database.yml`, `e2e.yml`, `security.yml`, `evals.yml`, and `deploy.yml` are committed as documented templates and disabled (`if: false` or manual dispatch) until their features and secrets are configured.
+- **Active CI (`.github/workflows/ci.yml`):** Runs on every push and PR to `main` — `npm ci`, lint, format check, strict typecheck, Vitest unit/integration tests, dataset validation (`npm run db:seed:validate`), and production builds.
+- **Active Database Workflow (`.github/workflows/database.yml`):** Runs on PRs touching `supabase/**`, `scripts/**`, `data/**`, or `packages/shared/**` (and manual dispatch) against an isolated local Supabase Docker stack — applies migrations, seeds twice to verify idempotency, verifies row counts, and runs pgTAP tests. Requires no cloud secret keys.
+- **Staged Templates (Manually Gated):** `e2e.yml`, `security.yml`, `evals.yml`, and `deploy.yml` remain disabled or manual-only until their features and secrets are configured.
 
 ## 8. Key Technology Decisions & Trade-Offs
 

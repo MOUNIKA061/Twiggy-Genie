@@ -1,28 +1,64 @@
-name: Database Validation (Template - Disabled)
+name: Database Validation
 
-# Manually gated until Phase 2 adds Supabase SQL migrations, seed scripts, and pgTAP tests.
-# Always runs against an isolated local Supabase instance in CI, never production.
+# Runs against an isolated local Supabase Docker stack on GitHub-hosted runners.
+# Never connects to or modifies the hosted cloud database and requires no cloud secret keys.
 on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'scripts/**'
+      - 'data/**'
+      - 'packages/shared/**'
+      - '.github/workflows/database.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: database-${{ github.ref }}
+  group: database-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  database-placeholder:
-    name: Pending Phase 2 Supabase Migrations & pgTAP
-    if: false # Remove this guard after Phase 2 migrations and seed scripts are committed.
+  validate-database:
+    name: Local Supabase Migrations, Seed & pgTAP
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Planned validation steps
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (includes pinned Supabase CLI 3.8.0)
+        run: npm ci
+
+      - name: Validate dataset locally
+        run: npm run db:seed:validate
+
+      - name: Start isolated local Supabase stack
+        run: npx supabase start
+
+      - name: Apply migrations to isolated local database
+        run: npx supabase migration up
+
+      - name: Seed catalogue data twice (idempotency check) and verify counts
         run: |
-          echo "Phase 2 TODO: supabase start (local Docker)"
-          echo "Phase 2 TODO: supabase db reset (fresh migrations + dataset seeding)"
-          echo "Phase 2 TODO: supabase test db (pgTAP constraints, RLS, cross-user isolation, transactions)"
+          STATUS_JSON="$(npx supabase status -o json)"
+          export SUPABASE_URL="$(node -e "console.log(JSON.parse(process.argv[1]).API_URL)" "$STATUS_JSON")"
+          export SUPABASE_SECRET_KEY="$(node -e "const s = JSON.parse(process.argv[1]); console.log(s.SECRET_KEY || s.SERVICE_ROLE_KEY)" "$STATUS_JSON")"
+          npm run db:seed
+          npm run db:seed
+          npm run db:verify
+
+      - name: Run pgTAP schema, RLS, and isolation tests
+        run: npx supabase test db
+
+      - name: Stop local Supabase stack
+        if: always()
+        run: npx supabase stop --no-backup
