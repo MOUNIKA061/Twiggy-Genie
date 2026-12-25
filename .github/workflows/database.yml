@@ -3,13 +3,12 @@ name: Database Validation
 # Runs against an isolated local Supabase Docker stack on GitHub-hosted runners.
 # Never connects to or modifies the hosted cloud database and requires no cloud secret keys.
 on:
+  push:
+    branches:
+      - main
   pull_request:
-    paths:
-      - 'supabase/**'
-      - 'scripts/**'
-      - 'data/**'
-      - 'packages/shared/**'
-      - '.github/workflows/database.yml'
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -50,8 +49,14 @@ jobs:
       - name: Seed catalogue data twice (idempotency check) and verify counts
         run: |
           STATUS_JSON="$(npx supabase status -o json)"
-          export SUPABASE_URL="$(node -e "console.log(JSON.parse(process.argv[1]).API_URL)" "$STATUS_JSON")"
-          export SUPABASE_SECRET_KEY="$(node -e "const s = JSON.parse(process.argv[1]); console.log(s.SECRET_KEY || s.SERVICE_ROLE_KEY)" "$STATUS_JSON")"
+          SUPABASE_URL="$(node -e "const s = JSON.parse(process.argv[1]); const v = s.API_URL || s['api.url'] || s.api?.url || ''; process.stdout.write(v);" "$STATUS_JSON")"
+          SUPABASE_SECRET_KEY="$(node -e "const s = JSON.parse(process.argv[1]); const v = s.SECRET_KEY || s.SERVICE_ROLE_KEY || s['auth.secret_key'] || s['auth.service_role_key'] || s.auth?.secret_key || s.auth?.service_role_key || ''; process.stdout.write(v);" "$STATUS_JSON")"
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo "ERROR: Could not extract local Supabase URL or secret key from supabase status -o json"
+            exit 1
+          fi
+          echo "::add-mask::$SUPABASE_SECRET_KEY"
+          export SUPABASE_URL SUPABASE_SECRET_KEY
           npm run db:seed
           npm run db:seed
           npm run db:verify

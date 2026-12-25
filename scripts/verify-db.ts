@@ -1,10 +1,13 @@
-import 'dotenv/config';
 import { createClient } from '@supabase/supabase-js';
 import { EXPECTED_DATASET_COUNTS } from '@twiggy/shared';
+import { loadServerEnv } from './lib/env.js';
+
+loadServerEnv();
 
 async function main(): Promise<void> {
   const supabaseUrl = process.env.SUPABASE_URL?.trim();
-  const key = (process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_PUBLISHABLE_KEY)?.trim();
+  const key =
+    process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_PUBLISHABLE_KEY?.trim();
 
   if (!supabaseUrl || !key) {
     console.error(

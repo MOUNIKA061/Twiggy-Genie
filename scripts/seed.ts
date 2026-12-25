@@ -1,8 +1,10 @@
-import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { loadAndValidateDatasetFromDisk } from './lib/dataset.js';
+import { loadServerEnv } from './lib/env.js';
+
+loadServerEnv();
 
 const BATCH_SIZE = 250;
 

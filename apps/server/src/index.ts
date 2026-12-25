@@ -1,11 +1,13 @@
-import 'dotenv/config';
 import { createApp } from './app.js';
 import { EnvValidationError, parseEnv } from './config/env.js';
+import { loadServerEnv } from './config/loadEnv.js';
 import { createLogger } from './utils/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 function main(): void {
+  loadServerEnv();
+
   let env;
   try {
     env = parseEnv(process.env);
