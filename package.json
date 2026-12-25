@@ -25,7 +25,12 @@
     "test:integration": "npm run build --workspace=@twiggy/shared && vitest run apps/server/tests/integration",
     "db:seed:validate": "npm run build --workspace=@twiggy/shared && npm exec --workspace=@twiggy/server -- tsx ../../scripts/seed.ts --validate-only",
     "db:seed": "npm run build --workspace=@twiggy/shared && npm exec --workspace=@twiggy/server -- tsx ../../scripts/seed.ts",
-    "db:verify": "npm run build --workspace=@twiggy/shared && npm exec --workspace=@twiggy/server -- tsx ../../scripts/verify-db.ts"
+    "db:verify": "npm run build --workspace=@twiggy/shared && npm exec --workspace=@twiggy/server -- tsx ../../scripts/verify-db.ts",
+    "docker:config": "docker compose config --quiet",
+    "docker:build": "docker compose build",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down --remove-orphans",
+    "docker:logs": "docker compose logs -f"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

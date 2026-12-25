@@ -54,3 +54,16 @@ This document records actual AI assistance used during development.
 - Cloud migrations and seeding were intentionally **not** executed automatically.
 - pgTAP tests were **not** executed locally because Docker is unavailable; they are prepared for `.github/workflows/database.yml` or an isolated test database.
 - Official generated TypeScript database types (`supabase gen types --remote`) remain pending until remote migrations are applied.
+
+## Phase 2.5 — Application Containerization & Docker CI (2026-12-26)
+
+### Task Performed
+
+- Added multi-stage non-root Dockerfiles (`docker/backend.Dockerfile`, `docker/frontend.Dockerfile`), unprivileged Nginx SPA config (`docker/nginx.conf`), root `compose.yaml`, comprehensive `.dockerignore`, and optional `docker:*` npm scripts.
+- Made backend host binding explicitly configurable (`HOST`, default `0.0.0.0`) so containers accept forwarded traffic cleanly while preserving native `npm run dev`.
+- Added `.github/workflows/docker.yml` (`Docker Validation`) running Compose validation, image builds, non-root & secret-absence checks, shell-mode runtime smoke tests (`/health`, `/ready` 503 contract, `/api/v1/status`, CORS, SPA fallback), log capture, and cleanup.
+- Created `docs/DOCKER_SETUP.md` and updated `README.md`, `ARCHITECTURE.md`, and `AI_USAGE.md`.
+
+### Known Limitations
+
+- Docker and Podman are not installed on the local development laptop, so Docker image builds and container runtime smoke tests are pending verification in GitHub Actions once committed and pushed.

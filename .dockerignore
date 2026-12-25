@@ -1,0 +1,49 @@
+# Dependencies
+node_modules
+**/node_modules
+
+# Environment files and secrets (never copy into Docker image layers)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Git metadata
+.git
+.gitignore
+.github
+
+# Local build outputs, logs, and test artifacts
+dist
+**/dist
+build
+**/build
+coverage
+**/coverage
+logs
+**/*.log
+npm-debug.log*
+playwright-report
+test-results
+evals/results
+*.tsbuildinfo
+
+# Local Supabase temp/auth state
+supabase/.temp
+supabase/.branches
+supabase/tests
+
+# Editor & OS files
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Docs & non-runtime data
+docs
+tests
+evals
+*.md
+!README.md

@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 2 — Database Foundation (Local Implementation Complete).** SQL migrations, RLS policies, explicit least-privilege grants, dataset validation/seeding scripts, Supabase client helpers, and pgTAP tests are implemented. Cloud migration/seeding verification is **pending explicit developer approval**. Auth flows, Commerce APIs, MCP server tools, and the Genie AI agent remain planned for Phase 3+.
+> **Current status:** **Phase 2.5 — Containerization & Docker CI (Local Implementation Complete).** Phase 1 foundation, Phase 2 database schema/RLS/seeding (31 pgTAP assertions passing in GitHub Actions + cloud DB seeded/verified), and Phase 2.5 Dockerfiles, Compose config, and Docker Validation workflow are complete. Auth flows, Commerce APIs, MCP server tools, and the Genie AI agent remain planned for Phase 3+.
 
 ## Technology Stack
 
@@ -66,6 +66,11 @@ npm run dev:web
 | `npm run db:seed:validate` | Validates `data/*.json` with Zod, checks IDs/FKs/anomalies (no credentials needed) |
 | `npm run db:seed`          | Idempotently seeds `restaurants` and `dishes` (`ignoreDuplicates: true`)           |
 | `npm run db:verify`        | Verifies live database counts (`120` restaurants, `3000` dishes)                   |
+| `npm run docker:config`    | Validates `compose.yaml` _(requires Docker installed locally)_                     |
+| `npm run docker:build`     | Builds backend & frontend Docker images _(requires Docker installed locally)_      |
+| `npm run docker:up`        | Starts containerized app on ports `4000` & `5173` _(requires Docker locally)_      |
+| `npm run docker:down`      | Stops and removes app containers _(requires Docker installed locally)_             |
+| `npm run docker:logs`      | Follows container logs _(requires Docker installed locally)_                       |
 
 **Cloud database workflow (local Docker unavailable on this machine):**
 
@@ -130,6 +135,7 @@ npm run dev:web
 - [docs/DATASET_DICTIONARY.md](docs/DATASET_DICTIONARY.md) — Actual dataset schema, anomalies, and prompt-injected descriptions
 - [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — Proposed Phase 2 PostgreSQL schema & RLS plan
 - [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) — Phase 1 implemented tests and future test matrix
+- [docs/DOCKER_SETUP.md](docs/DOCKER_SETUP.md) — Container architecture, multi-stage builds, ports, and Docker CI
 - [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during Phase 1
 
 ## Planned Deployment (Not Active in Phase 1)

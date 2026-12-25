@@ -119,7 +119,8 @@ These rules will be enforced deterministically in backend code and PostgreSQL co
 ## 7. CI/CD Architecture
 
 - **Active CI (`.github/workflows/ci.yml`):** Runs on every push and PR to `main` — `npm ci`, lint, format check, strict typecheck, Vitest unit/integration tests, dataset validation (`npm run db:seed:validate`), and production builds.
-- **Active Database Workflow (`.github/workflows/database.yml`):** Runs on PRs touching `supabase/**`, `scripts/**`, `data/**`, or `packages/shared/**` (and manual dispatch) against an isolated local Supabase Docker stack — applies migrations, seeds twice to verify idempotency, verifies row counts, and runs pgTAP tests. Requires no cloud secret keys.
+- **Active Database Workflow (`.github/workflows/database.yml`):** Runs on pushes/PRs to `main` (and manual dispatch) against an isolated local Supabase Docker stack — applies migrations, seeds twice to verify idempotency, verifies row counts, and runs all 31 pgTAP assertions. Requires no cloud secret keys.
+- **Active Docker Workflow (`.github/workflows/docker.yml`):** Runs on pushes/PRs to `main` (and manual dispatch) on GitHub-hosted runners — validates `compose.yaml`, builds backend/frontend images, verifies non-root users and absence of `.env`/secrets, boots containers in shell mode, and smoke-tests `/health`, `/ready` (expected HTTP `503`), `/api/v1/status`, CORS, and SPA route fallback before cleanup.
 - **Staged Templates (Manually Gated):** `e2e.yml`, `security.yml`, `evals.yml`, and `deploy.yml` remain disabled or manual-only until their features and secrets are configured.
 
 ## 8. Key Technology Decisions & Trade-Offs

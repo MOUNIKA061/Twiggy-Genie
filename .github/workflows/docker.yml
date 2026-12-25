@@ -1,0 +1,149 @@
+name: Docker Validation
+
+# Runs on GitHub-hosted Ubuntu runners where Docker Engine is preinstalled.
+# Uses safe shell-mode defaults only — never requires Supabase Cloud or Gemini credentials,
+# and never publishes images to a registry or deploys to production.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-docker:
+    name: Build, Security Check & Runtime Smoke Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build backend and frontend images
+        run: docker compose build
+
+      - name: Verify non-root users and absence of .env files or secrets in images
+        run: |
+          set -euo pipefail
+
+          BACKEND_UID="$(docker run --rm --entrypoint id twiggy-genie-backend:local -u)"
+          echo "Backend container UID: ${BACKEND_UID}"
+          test "${BACKEND_UID}" != "0"
+
+          FRONTEND_UID="$(docker run --rm --entrypoint id twiggy-genie-frontend:local -u)"
+          echo "Frontend container UID: ${FRONTEND_UID}"
+          test "${FRONTEND_UID}" != "0"
+
+          # Ensure no real .env files were baked into either image.
+          if docker run --rm --entrypoint sh twiggy-genie-backend:local -c "find /app -maxdepth 4 -name '.env*' ! -name '.env.example' | grep -q ."; then
+            echo "ERROR: Found unexpected .env file inside backend image"
+            exit 1
+          fi
+
+          if docker run --rm --entrypoint sh twiggy-genie-frontend:local -c "find /usr/share/nginx/html -name '.env*' | grep -q ."; then
+            echo "ERROR: Found unexpected .env file inside frontend image"
+            exit 1
+          fi
+
+          # Ensure frontend bundle never embeds secret variable names or internal Docker service URLs.
+          if docker run --rm --entrypoint sh twiggy-genie-frontend:local -c "grep -rE 'SUPABASE_SECRET_KEY|GEMINI_API_KEY|http://backend:4000' /usr/share/nginx/html/assets"; then
+            echo "ERROR: Frontend bundle leaked server-only identifier or internal Docker hostname"
+            exit 1
+          fi
+
+          # Confirm frontend bundle uses browser-accessible localhost:4000 API URL.
+          docker run --rm --entrypoint sh twiggy-genie-frontend:local -c "grep -q 'http://localhost:4000' /usr/share/nginx/html/assets/*.js"
+
+          echo "Image security checks passed."
+
+      - name: Start application containers
+        run: docker compose up -d --no-build
+
+      - name: Wait for backend and frontend containers to become healthy
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            BACKEND_HEALTH="$(docker inspect --format='{{.State.Health.Status}}' "$(docker compose ps -q backend)")"
+            FRONTEND_HEALTH="$(docker inspect --format='{{.State.Health.Status}}' "$(docker compose ps -q frontend)")"
+            echo "Attempt ${i}/30: backend=${BACKEND_HEALTH}, frontend=${FRONTEND_HEALTH}"
+            if [ "${BACKEND_HEALTH}" = "healthy" ] && [ "${FRONTEND_HEALTH}" = "healthy" ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "ERROR: Containers did not become healthy in time"
+          docker compose ps
+          exit 1
+
+      - name: Smoke test backend endpoints, shell-mode readiness, and CORS
+        run: |
+          node - <<'EOF'
+          import assert from 'node:assert/strict';
+
+          const healthRes = await fetch('http://127.0.0.1:4000/health', {
+            headers: { Origin: 'http://localhost:5173' },
+          });
+          assert.equal(healthRes.status, 200, 'Expected /health HTTP 200');
+          assert.equal(
+            healthRes.headers.get('access-control-allow-origin'),
+            'http://localhost:5173',
+            'Expected CORS Allow-Origin header for frontend origin',
+          );
+          const healthBody = await healthRes.json();
+          assert.equal(healthBody.success, true);
+          assert.equal(healthBody.data.status, 'ok');
+
+          // In shell mode without cloud credentials, /ready must honestly return HTTP 503.
+          const readyRes = await fetch('http://127.0.0.1:4000/ready');
+          assert.equal(readyRes.status, 503, 'Expected /ready HTTP 503 in shell mode');
+          const readyBody = await readyRes.json();
+          assert.equal(readyBody.success, true);
+          assert.equal(readyBody.data.ready, false);
+          assert.equal(readyBody.data.mode, 'shell');
+
+          const statusRes = await fetch('http://127.0.0.1:4000/api/v1/status');
+          assert.equal(statusRes.status, 200, 'Expected /api/v1/status HTTP 200');
+          const statusBody = await statusRes.json();
+          assert.equal(statusBody.data.contracts.mcpEndpoint, '/mcp');
+          assert.equal(statusBody.data.contracts.mcpTools.length, 8);
+
+          console.log('Backend smoke tests passed (/health, /ready shell contract, /api/v1/status, CORS).');
+          EOF
+
+      - name: Smoke test frontend HTTP serving and SPA route fallback
+        run: |
+          node - <<'EOF'
+          import assert from 'node:assert/strict';
+
+          for (const route of ['/', '/genie', '/orders/demo-123', '/developers']) {
+            const res = await fetch(`http://127.0.0.1:5173${route}`);
+            assert.equal(res.status, 200, `Expected HTTP 200 for ${route}`);
+            const html = await res.text();
+            assert.ok(html.includes('<div id="root"></div>'), `Expected SPA shell HTML for ${route}`);
+          }
+
+          console.log('Frontend HTTP and SPA fallback smoke tests passed.');
+          EOF
+
+      - name: Inspect container logs
+        if: always()
+        run: |
+          docker compose ps
+          docker compose logs --no-color --tail=100
+
+      - name: Stop and remove containers
+        if: always()
+        run: docker compose down -v --remove-orphans

@@ -22,9 +22,10 @@ function main(): void {
   const logger = createLogger(env);
   const app = createApp({ env, logger });
 
-  const server = app.listen(env.PORT, () => {
+  const server = app.listen(env.PORT, env.HOST, () => {
     logger.info(
       {
+        host: env.HOST,
         port: env.PORT,
         environment: env.NODE_ENV,
         frontendUrl: env.FRONTEND_URL,
