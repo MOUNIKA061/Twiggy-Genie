@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { Menu, UtensilsCrossed, X } from 'lucide-react';
+import { LogOut, Menu, UtensilsCrossed, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
-import { fetchHealth } from '../lib/api.js';
 import { Badge } from '../components/ui/Badge.js';
+import { Button } from '../components/ui/Button.js';
+import { useAuth } from '../context/AuthContext.js';
+import { fetchHealth } from '../lib/api.js';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', end: true },
@@ -15,6 +17,7 @@ const NAV_ITEMS = [
 
 export function AppLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { status: authStatus, user, signOut } = useAuth();
 
   const healthQuery = useQuery({
     queryKey: ['system', 'health'],
@@ -68,12 +71,32 @@ export function AppLayout() {
                 API offline
               </Badge>
             )}
-            <Link
-              to="/login"
-              className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 hover:bg-stone-100"
-            >
-              Sign in
-            </Link>
+            {authStatus === 'authenticated' ? (
+              <div className="flex items-center gap-2">
+                <span className="max-w-[160px] truncate text-xs text-stone-600">
+                  {user?.email ?? 'Signed in'}
+                </span>
+                <Button variant="secondary" size="sm" onClick={() => void signOut()}>
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sign out
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/login"
+                  className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 hover:bg-stone-100"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  to="/signup"
+                  className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
+                >
+                  Sign up
+                </Link>
+              </div>
+            )}
           </div>
 
           <button
@@ -108,13 +131,35 @@ export function AppLayout() {
                   {item.label}
                 </NavLink>
               ))}
-              <NavLink
-                to="/login"
-                className={navLinkClass}
-                onClick={() => setMobileMenuOpen(false)}
-              >
-                Sign in
-              </NavLink>
+              {authStatus === 'authenticated' ? (
+                <button
+                  type="button"
+                  className="rounded-lg px-3 py-1.5 text-left text-sm font-medium text-rose-700 hover:bg-rose-50"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void signOut();
+                  }}
+                >
+                  Sign out
+                </button>
+              ) : (
+                <>
+                  <NavLink
+                    to="/login"
+                    className={navLinkClass}
+                    onClick={() => setMobileMenuOpen(false)}
+                  >
+                    Sign in
+                  </NavLink>
+                  <NavLink
+                    to="/signup"
+                    className={navLinkClass}
+                    onClick={() => setMobileMenuOpen(false)}
+                  >
+                    Sign up
+                  </NavLink>
+                </>
+              )}
             </div>
           </nav>
         ) : null}
@@ -126,8 +171,8 @@ export function AppLayout() {
 
       <footer className="border-t border-stone-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-5 text-xs text-stone-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Twiggy Genie · Phase 1 Foundation Shell</span>
-          <span>No orders, authentication, or AI calls are active in this phase.</span>
+          <span>Twiggy Genie · Phase 3 Auth &amp; MCP Token Infrastructure</span>
+          <span>Commerce, MCP server transport, and Genie AI agent are planned for Phase 4+.</span>
         </div>
       </footer>
     </div>

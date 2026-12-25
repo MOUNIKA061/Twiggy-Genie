@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   CART_STATUSES,
   CUISINES,
+  DEFAULT_MCP_TOKEN_TTL_DAYS,
   DISH_VEG_TYPES,
   KNOWN_ALLERGENS,
   MCP_TOOL_NAMES,
@@ -21,6 +22,57 @@ export const CartStatusSchema = z.enum(CART_STATUSES);
 export const OrderStatusSchema = z.enum(ORDER_STATUSES);
 export const MessageRoleSchema = z.enum(MESSAGE_ROLES);
 export const McpToolNameSchema = z.enum(MCP_TOOL_NAMES);
+
+const ALLERGEN_ALIASES: Record<string, (typeof KNOWN_ALLERGENS)[number]> = {
+  dairy: 'dairy',
+  milk: 'dairy',
+  egg: 'egg',
+  eggs: 'egg',
+  gluten: 'gluten',
+  wheat: 'gluten',
+  peanut: 'peanut',
+  peanuts: 'peanut',
+  shellfish: 'shellfish',
+  soy: 'soy',
+  soya: 'soy',
+  tree_nut: 'tree_nut',
+  tree_nuts: 'tree_nut',
+  treenut: 'tree_nut',
+  treenuts: 'tree_nut',
+};
+
+/**
+ * Normalizes caller-supplied allergen strings (e.g. "peanuts", "Tree Nuts")
+ * to the canonical singular snake_case values enforced by PostgreSQL CHECK constraints.
+ */
+export function normalizeAllergen(raw: string): (typeof KNOWN_ALLERGENS)[number] | null {
+  const key = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  return ALLERGEN_ALIASES[key] ?? null;
+}
+
+export const NormalizedAllergenSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .transform((value, ctx) => {
+    const normalized = normalizeAllergen(value);
+    if (!normalized) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `Unsupported allergen "${value}". Supported: ${KNOWN_ALLERGENS.join(', ')}`,
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
+
+export const NormalizedAllergenListSchema = z
+  .array(NormalizedAllergenSchema)
+  .max(KNOWN_ALLERGENS.length * 2)
+  .transform((values) => [...new Set(values)]);
 
 export const OpenHoursSchema = z
   .string()
@@ -82,6 +134,87 @@ export function integerRupeesToPaise(rupees: number): number {
   }
   return paise;
 }
+
+/**
+ * Converts integer paise back to integer rupees (rounded down only when exact division expected).
+ */
+export function paiseToRupees(paise: number): number {
+  return paise / PAISE_PER_RUPEE;
+}
+
+// --- Profile schemas ---
+
+export const ProfileResponseSchema = z.object({
+  user_id: z.string().uuid(),
+  display_name: z.string().nullable(),
+  city: CitySchema.nullable(),
+  diet: DietSchema.nullable(),
+  allergens: z.array(AllergenSchema),
+  default_budget_paise: z.number().int().positive().nullable(),
+  default_budget_inr: z.number().int().positive().nullable(),
+  address: z.string().nullable(),
+  latitude: z.number().finite().min(-90).max(90).nullable(),
+  longitude: z.number().finite().min(-180).max(180).nullable(),
+  is_eval_user: z.boolean(),
+  is_complete: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+/**
+ * Strict schema rejects protected fields (user_id, is_eval_user, timestamps)
+ * to prevent mass-assignment attacks.
+ */
+export const UpdateProfileRequestSchema = z
+  .object({
+    display_name: z.string().trim().min(1).max(100).nullable().optional(),
+    city: CitySchema.nullable().optional(),
+    diet: DietSchema.nullable().optional(),
+    allergens: NormalizedAllergenListSchema.optional(),
+    default_budget_inr: z.number().int().min(1).max(1_000_000).nullable().optional(),
+    address: z.string().trim().min(1).max(500).nullable().optional(),
+    latitude: z.number().finite().min(-90).max(90).nullable().optional(),
+    longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+  })
+  .strict();
+
+export function isProfileComplete(profile: { city: string | null; diet: string | null }): boolean {
+  return Boolean(profile.city && profile.diet);
+}
+
+// --- MCP token management schemas ---
+
+export const CreateMcpTokenRequestSchema = z
+  .object({
+    label: z.string().trim().min(1, 'Token name is required').max(80),
+    expires_in_days: z.number().int().min(1).max(365).default(DEFAULT_MCP_TOKEN_TTL_DAYS),
+  })
+  .strict();
+
+export const McpTokenMetadataSchema = z.object({
+  id: z.string().uuid(),
+  label: z.string(),
+  token_prefix: z.string(),
+  created_at: z.string(),
+  expires_at: z.string().nullable(),
+  revoked_at: z.string().nullable(),
+  last_used_at: z.string().nullable(),
+  status: z.enum(['active', 'expired', 'revoked']),
+});
+
+export const CreateMcpTokenResponseSchema = z.object({
+  token: z.string().min(1),
+  metadata: McpTokenMetadataSchema,
+});
+
+export const McpTokenListResponseSchema = z.object({
+  tokens: z.array(McpTokenMetadataSchema),
+});
+
+export const RevokeMcpTokenResponseSchema = z.object({
+  id: z.string().uuid(),
+  revoked_at: z.string(),
+});
 
 // --- API response & contract schemas ---
 
@@ -150,12 +283,14 @@ export const StatusResponseSchema = z.object({
   timestamp: z.string(),
 });
 
-export const EvalTokenRequestSchema = z.object({
-  diet: DietSchema,
-  allergens: z.array(z.string().trim().min(1)).default([]),
-  city: CitySchema,
-  budget: z.number().int().positive().optional(),
-});
+export const EvalTokenRequestSchema = z
+  .object({
+    diet: DietSchema,
+    allergens: NormalizedAllergenListSchema.default([]),
+    city: CitySchema,
+    budget: z.number().int().min(1).max(1_000_000).optional(),
+  })
+  .strict();
 
 export const EvalTokenResponseSchema = z.object({
   token: z.string().min(1),

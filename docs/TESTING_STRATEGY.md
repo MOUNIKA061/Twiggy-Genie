@@ -1,13 +1,16 @@
 # Testing Strategy
 
-## Executed & Passing (Phase 1 & Phase 2 Local)
+## Executed & Passing (Phase 1, 2 & 3 Local)
 
-| Test Suite                                     | Tool               | Executed Locally? | What It Verifies                                                                                                                                                                                  |
-| ---------------------------------------------- | ------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/server/tests/unit/env.test.ts`           | Vitest             | Yes               | Env defaults in shell mode, blank optional vars, configured detection, invalid env rejection without leaking secret values                                                                        |
-| `apps/server/tests/unit/dataset.test.ts`       | Vitest             | Yes               | Full dataset validation (`120` restaurants, `3000` dishes, `40` intents), exact integer paise conversion, duplicate-ID & orphan rejection, non-integer price rejection, deterministic idempotency |
-| `apps/server/tests/integration/server.test.ts` | Vitest + Supertest | Yes               | `/health`, honest HTTP 503 `/ready` (Supabase Auth, PostgreSQL, Gemini), `/api/v1/status`, 404 envelope, error sanitization, malformed JSON 400, rate-limit 429                                   |
-| `apps/web/tests/api.test.ts`                   | Vitest             | Yes               | `@twiggy/shared` imports, `/health` and `/ready` HTTP 503 response parsing                                                                                                                        |
+| Test Suite                                           | Tool               | Executed Locally? | What It Verifies                                                                                                                                                                                  |
+| ---------------------------------------------------- | ------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/tests/unit/env.test.ts`                 | Vitest             | Yes               | Env defaults in shell mode, blank optional vars, configured detection, invalid env rejection without leaking secret values                                                                        |
+| `apps/server/tests/unit/dataset.test.ts`             | Vitest             | Yes               | Full dataset validation (`120` restaurants, `3000` dishes, `40` intents), exact integer paise conversion, duplicate-ID & orphan rejection, non-integer price rejection, deterministic idempotency |
+| `apps/server/tests/integration/server.test.ts`       | Vitest + Supertest | Yes               | `/health`, honest HTTP 503 `/ready` (Supabase Auth, PostgreSQL, Gemini), `/api/v1/status`, 404 envelope, error sanitization, malformed JSON 400, rate-limit 429                                   |
+| `apps/server/tests/integration/auth-profile.test.ts` | Vitest + Supertest | Yes               | Auth middleware (missing/malformed/invalid/expired/503/spoofed `user_id`), idempotent profile init, INR→paise, allergen normalization, protected field rejection, isolation                       |
+| `apps/server/tests/integration/mcp-eval.test.ts`     | Vitest + Supertest | Yes               | 256-bit MCP token generation, SHA-256 hash-only storage, no `token_hash` in responses, verification/expiry/revocation/cross-user 404, eval contract, cleanup on failure, 429 rate limit           |
+| `apps/web/tests/api.test.ts`                         | Vitest             | Yes               | `@twiggy/shared` imports, `/health` and `/ready` HTTP 503 response parsing                                                                                                                        |
+| `apps/web/tests/auth.test.ts`                        | Vitest             | Yes               | Shared frontend onboarding completion, allergen normalization, strict profile & token creation schemas                                                                                            |
 
 ## Prepared — NOT Yet Executed Locally (Requires Docker / Isolated Test DB)
 

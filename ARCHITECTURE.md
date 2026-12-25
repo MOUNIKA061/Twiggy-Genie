@@ -74,7 +74,13 @@ erDiagram
   CONVERSATIONS ||--o{ MESSAGES : has
 ```
 
-## 5. Planned Authentication & Evaluation Flow
+## 5. Authentication, Authorization & MCP Token Flow (Phase 3 Implemented)
+
+- **Supabase Auth lifecycle (Web):** `@twiggy/web` uses the official Supabase browser SDK (`src/lib/supabase.ts`) with only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Sessions persist and auto-refresh via the SDK; `AuthProvider` listens to `onAuthStateChange` with unsubscribe cleanup. `ProtectedRoute` waits during session restoration, redirects unauthenticated users to `/login?next=...`, and redirects authenticated users with incomplete profiles (`!city || !diet`) to `/onboarding`.
+- **Authentication vs Authorization (Backend):** `createRequireAuth` validates `Authorization: Bearer <jwt>` through `anonClient.auth.getUser(token)` (never unverified decoding or user-editable metadata). Valid calls bind a common trusted `AuthenticatedUser` to `req.auth` and a fresh request-scoped RLS-enforced client to `req.supabase`. Upstream outages return `503`; invalid/expired tokens return `401`.
+- **Profile security:** `GET /api/profile` initializes rows idempotently (`ignoreDuplicates: true`). `PATCH /api/profile` validates via `.strict()` Zod schema (rejecting `user_id`, `is_eval_user`, timestamps), normalizes allergens (`peanuts` → `peanut`), converts INR → integer paise, and updates through RLS + explicit `eq('user_id', req.auth.userId)`.
+- **MCP token lifecycle (separate from Supabase JWTs):** `POST /api/mcp/token` generates `twg_mcp_` + 32 bytes CSPRNG entropy (256 bits), stores only the 64-char SHA-256 `token_hash` + `token_prefix` in `public.mcp_tokens` (zero grants to `anon`/`authenticated`), and returns the raw token once. `verifyMcpBearerToken()` checks format, hash, revocation, and expiry for Phase 5.
+- **Evaluation user provisioning (`POST /api/eval/token`):** Public, rate-limited endpoint creating a fresh synthetic Auth user (`is_eval_user: true`), writing its profile (INR→paise, normalized allergens), issuing a scoped MCP token, and returning `{ "token": "..." }`. Any partial failure runs compensating `auth.admin.deleteUser(userId)` cleanup.
 
 ```mermaid
 sequenceDiagram

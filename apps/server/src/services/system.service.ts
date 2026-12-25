@@ -12,7 +12,7 @@ import { createAnonSupabaseClient } from '../db/supabase.js';
 
 export const SERVICE_NAME = 'twiggy-server';
 export const SERVICE_VERSION = '0.1.0';
-export const CURRENT_PHASE = 'phase-2-database-foundation';
+export const CURRENT_PHASE = 'phase-3-auth-and-mcp-tokens';
 
 async function checkSupabaseAuthHealth(
   supabaseUrl: string,
@@ -155,9 +155,9 @@ export function getServiceStatus(env: EnvConfig): StatusResponse {
     phase: CURRENT_PHASE,
     environment: env.NODE_ENV,
     capabilities: {
-      // Updated to reflect implemented runtime status; DB endpoints/auth/MCP remain Phase 3+.
+      // Reflects actually implemented runtime capabilities (commerce, MCP transport, Genie remain Phase 4+).
       databaseConnected: isSupabaseConfigured(env),
-      authenticationEnabled: false,
+      authenticationEnabled: isSupabaseConfigured(env),
       commerceApiEnabled: false,
       mcpServerEnabled: false,
       genieAgentEnabled: false,

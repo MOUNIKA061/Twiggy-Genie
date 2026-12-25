@@ -1,6 +1,8 @@
 import {
   DEFAULT_CONFIRMATION_TTL_SECONDS,
+  DEFAULT_EVAL_TOKEN_TTL_HOURS,
   DEFAULT_HIGH_VALUE_ORDER_THRESHOLD_INR,
+  DEFAULT_MCP_TOKEN_TTL_DAYS,
 } from '@twiggy/shared';
 import { z } from 'zod';
 
@@ -43,8 +45,22 @@ const envSchema = z.object({
     .max(100000)
     .default(DEFAULT_HIGH_VALUE_ORDER_THRESHOLD_INR),
 
+  MCP_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(DEFAULT_MCP_TOKEN_TTL_DAYS),
+  EVAL_TOKEN_TTL_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(168)
+    .default(DEFAULT_EVAL_TOKEN_TTL_HOURS),
+
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).default(120),
+  EVAL_RATE_LIMIT_WINDOW_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .default(15 * 60_000),
+  EVAL_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).default(30),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

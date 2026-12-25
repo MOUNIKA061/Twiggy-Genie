@@ -1,0 +1,248 @@
+import type { Session, User } from '@supabase/supabase-js';
+import type { ProfileResponse } from '@twiggy/shared';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { fetchOwnProfile } from '../lib/api.js';
+import { getSupabaseBrowserClient } from '../lib/supabase.js';
+
+export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unconfigured';
+
+export interface AuthActionResult {
+  error: string | null;
+  requiresEmailConfirmation?: boolean;
+}
+
+export interface AuthContextValue {
+  status: AuthStatus;
+  user: User | null;
+  session: Session | null;
+  accessToken: string | null;
+  profile: ProfileResponse | null;
+  profileLoading: boolean;
+  profileError: string | null;
+  refreshProfile: () => Promise<ProfileResponse | null>;
+  signIn: (email: string, password: string) => Promise<AuthActionResult>;
+  signUp: (email: string, password: string) => Promise<AuthActionResult>;
+  signOut: () => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<AuthActionResult>;
+  updatePassword: (newPassword: string) => Promise<AuthActionResult>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const supabase = useMemo(() => getSupabaseBrowserClient(), []);
+
+  const [status, setStatus] = useState<AuthStatus>(supabase ? 'loading' : 'unconfigured');
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  const loadProfileForToken = useCallback(
+    async (token: string | null): Promise<ProfileResponse | null> => {
+      if (!token) {
+        setProfile(null);
+        setProfileError(null);
+        setProfileLoading(false);
+        return null;
+      }
+
+      setProfileLoading(true);
+      setProfileError(null);
+      try {
+        const fetched = await fetchOwnProfile(token);
+        setProfile(fetched);
+        return fetched;
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Unable to load your profile right now.';
+        setProfileError(message);
+        return null;
+      } finally {
+        setProfileLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!supabase) {
+      return;
+    }
+
+    let active = true;
+
+    void supabase.auth.getSession().then(async ({ data }) => {
+      if (!active) return;
+      const currentSession = data.session;
+      setSession(currentSession);
+      if (currentSession) {
+        await loadProfileForToken(currentSession.access_token);
+        if (!active) return;
+        setStatus('authenticated');
+      } else {
+        setProfile(null);
+        setStatus('unauthenticated');
+      }
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession);
+      if (nextSession) {
+        setStatus('authenticated');
+        void loadProfileForToken(nextSession.access_token);
+      } else {
+        setProfile(null);
+        setProfileError(null);
+        setStatus('unauthenticated');
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [supabase, loadProfileForToken]);
+
+  const refreshProfile = useCallback(async (): Promise<ProfileResponse | null> => {
+    return loadProfileForToken(session?.access_token ?? null);
+  }, [loadProfileForToken, session?.access_token]);
+
+  const signIn = useCallback(
+    async (email: string, password: string): Promise<AuthActionResult> => {
+      if (!supabase) {
+        return { error: 'Supabase authentication is not configured in apps/web/.env.' };
+      }
+
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (error) {
+        return { error: error.message };
+      }
+      return { error: null };
+    },
+    [supabase],
+  );
+
+  const signUp = useCallback(
+    async (email: string, password: string): Promise<AuthActionResult> => {
+      if (!supabase) {
+        return { error: 'Supabase authentication is not configured in apps/web/.env.' };
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/login`,
+        },
+      });
+
+      if (error) {
+        return { error: error.message };
+      }
+
+      return {
+        error: null,
+        requiresEmailConfirmation: !data.session,
+      };
+    },
+    [supabase],
+  );
+
+  const signOut = useCallback(async (): Promise<void> => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setSession(null);
+    setProfile(null);
+    setProfileError(null);
+    setStatus('unauthenticated');
+  }, [supabase]);
+
+  const requestPasswordReset = useCallback(
+    async (email: string): Promise<AuthActionResult> => {
+      if (!supabase) {
+        return { error: 'Supabase authentication is not configured in apps/web/.env.' };
+      }
+
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+
+      if (error) {
+        return { error: error.message };
+      }
+      return { error: null };
+    },
+    [supabase],
+  );
+
+  const updatePassword = useCallback(
+    async (newPassword: string): Promise<AuthActionResult> => {
+      if (!supabase) {
+        return { error: 'Supabase authentication is not configured in apps/web/.env.' };
+      }
+
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        return { error: error.message };
+      }
+      return { error: null };
+    },
+    [supabase],
+  );
+
+  const value: AuthContextValue = useMemo(
+    () => ({
+      status,
+      user: session?.user ?? null,
+      session,
+      accessToken: session?.access_token ?? null,
+      profile,
+      profileLoading,
+      profileError,
+      refreshProfile,
+      signIn,
+      signUp,
+      signOut,
+      requestPasswordReset,
+      updatePassword,
+    }),
+    [
+      status,
+      session,
+      profile,
+      profileLoading,
+      profileError,
+      refreshProfile,
+      signIn,
+      signUp,
+      signOut,
+      requestPasswordReset,
+      updatePassword,
+    ],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside an AuthProvider');
+  }
+  return ctx;
+}

@@ -1,11 +1,21 @@
 import {
   API_PATHS,
+  CreateMcpTokenResponseSchema,
   HealthResponseSchema,
+  McpTokenListResponseSchema,
+  ProfileResponseSchema,
   ReadyResponseSchema,
+  RevokeMcpTokenResponseSchema,
   StatusResponseSchema,
+  type CreateMcpTokenRequest,
+  type CreateMcpTokenResponse,
   type HealthResponse,
+  type McpTokenListResponse,
+  type ProfileResponse,
   type ReadyResponse,
+  type RevokeMcpTokenResponse,
   type StatusResponse,
+  type UpdateProfileRequest,
 } from '@twiggy/shared';
 import { frontendEnv } from './env.js';
 
@@ -30,20 +40,42 @@ interface EnvelopeShape {
   };
 }
 
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  accessToken?: string;
+  allowStatuses?: ReadonlyArray<number>;
+  timeoutMs?: number;
+  baseUrl?: string;
+}
+
 async function requestJson(
   path: string,
-  options: { allowStatuses?: ReadonlyArray<number>; timeoutMs?: number; baseUrl?: string } = {},
+  options: RequestOptions = {},
 ): Promise<{ status: number; payload: EnvelopeShape }> {
   const baseUrl = (options.baseUrl ?? frontendEnv.apiBaseUrl).replace(/\/+$/, '');
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+
+  if (options.accessToken) {
+    headers.Authorization = `Bearer ${options.accessToken}`;
+  }
+
+  let body: string | undefined;
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
 
   try {
     const response = await fetch(`${baseUrl}${path}`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
+      method: options.method ?? 'GET',
+      headers,
+      ...(body !== undefined ? { body } : {}),
       signal: controller.signal,
     });
 
@@ -103,4 +135,49 @@ export async function fetchReadiness(
 export async function fetchStatus(baseUrl?: string): Promise<StatusResponse> {
   const { payload } = await requestJson(API_PATHS.status, baseUrl ? { baseUrl } : {});
   return StatusResponseSchema.parse(payload.data);
+}
+
+export async function fetchOwnProfile(accessToken: string): Promise<ProfileResponse> {
+  const { payload } = await requestJson(API_PATHS.profile, { accessToken });
+  return ProfileResponseSchema.parse(payload.data);
+}
+
+export async function patchOwnProfile(
+  accessToken: string,
+  updates: UpdateProfileRequest,
+): Promise<ProfileResponse> {
+  const { payload } = await requestJson(API_PATHS.profile, {
+    method: 'PATCH',
+    accessToken,
+    body: updates,
+  });
+  return ProfileResponseSchema.parse(payload.data);
+}
+
+export async function createMcpTokenApi(
+  accessToken: string,
+  input: CreateMcpTokenRequest,
+): Promise<CreateMcpTokenResponse> {
+  const { payload } = await requestJson(API_PATHS.mcpToken, {
+    method: 'POST',
+    accessToken,
+    body: input,
+  });
+  return CreateMcpTokenResponseSchema.parse(payload.data);
+}
+
+export async function listMcpTokensApi(accessToken: string): Promise<McpTokenListResponse> {
+  const { payload } = await requestJson(API_PATHS.mcpTokens, { accessToken });
+  return McpTokenListResponseSchema.parse(payload.data);
+}
+
+export async function revokeMcpTokenApi(
+  accessToken: string,
+  tokenId: string,
+): Promise<RevokeMcpTokenResponse> {
+  const { payload } = await requestJson(`${API_PATHS.mcpToken}/${encodeURIComponent(tokenId)}`, {
+    method: 'DELETE',
+    accessToken,
+  });
+  return RevokeMcpTokenResponseSchema.parse(payload.data);
 }

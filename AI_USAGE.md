@@ -67,3 +67,22 @@ This document records actual AI assistance used during development.
 ### Known Limitations
 
 - Docker and Podman are not installed on the local development laptop, so Docker image builds and container runtime smoke tests are pending verification in GitHub Actions once committed and pushed.
+
+## Phase 3 — Authentication, User Management & MCP Token Infrastructure (2026-12-26)
+
+### Task Performed
+
+- Reused existing Phase 2 schema (`public.profiles`, `public.mcp_tokens`) with zero new migrations required.
+- Installed `@supabase/supabase-js@2.121.0` (exact pin matching server) in `@twiggy/web`.
+- Extended `@twiggy/shared` with allergen alias normalization (`peanuts` → `peanut`), strict profile/MCP/eval Zod schemas, and shared `ProfileDbRow` / `McpTokenDbRow` types.
+- Implemented Express Bearer JWT auth middleware (`apps/server/src/middleware/auth.ts`) using official `auth.getUser(token)`, distinguishing `401` vs `503`, creating request-scoped RLS-enforced Supabase clients.
+- Implemented profile repository/service/controller (`GET /api/profile`, `PATCH /api/profile`) with idempotent initialization, INR→paise conversion, and `.strict()` mass-assignment protection.
+- Implemented CSPRNG 256-bit MCP token generation, SHA-256 hash-only storage, one-time reveal, per-user CRUD (`POST /api/mcp/token`, `GET /api/mcp/tokens`, `DELETE /api/mcp/token/:id`), and reusable `verifyMcpBearerToken()` for Phase 5.
+- Implemented public rate-limited `POST /api/eval/token` with fresh synthetic user creation, `is_eval_user: true` profile creation, scoped MCP token issuance, and compensating `deleteAuthUser` cleanup on partial failures.
+- Implemented frontend Supabase browser client, `AuthProvider`/`useAuth`, `ProtectedRoute`, and complete pages (`/login`, `/signup`, `/forgot-password`, `/reset-password`, `/onboarding`, `/profile`, `/developers`).
+- Added deterministic backend integration tests (`auth-profile.test.ts`, `mcp-eval.test.ts`) and frontend contract tests (`auth.test.ts`).
+
+### Known Limitations
+
+- Real end-to-end Supabase Auth email/session round-trips and password reset delivery require manual verification against the configured Supabase Cloud project and dashboard redirect URL settings.
+- Frontend React DOM rendering tests (jsdom / Testing Library / Playwright) are deferred until browser test tooling is installed.

@@ -8,17 +8,23 @@ import { createHttpLogger } from './middleware/httpLogger.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
-import { createRoutes } from './routes/index.js';
+import { createRoutes, type RouteDependencies } from './routes/index.js';
 import { createLogger } from './utils/logger.js';
 
 export interface CreateAppOptions {
   env: EnvConfig;
   logger?: Logger;
+  routeDependencies?: RouteDependencies;
   /** Optional hook used by tests to mount isolated fault routes before the 404/error handlers. */
   configureExtraRoutes?: (app: Express) => void;
 }
 
-export function createApp({ env, logger, configureExtraRoutes }: CreateAppOptions): Express {
+export function createApp({
+  env,
+  logger,
+  routeDependencies,
+  configureExtraRoutes,
+}: CreateAppOptions): Express {
   const appLogger = logger ?? createLogger(env);
   const app = express();
 
@@ -60,7 +66,7 @@ export function createApp({ env, logger, configureExtraRoutes }: CreateAppOption
 
   app.use(express.json({ limit: '100kb' }));
 
-  app.use(createRoutes(env));
+  app.use(createRoutes(env, appLogger, routeDependencies));
 
   if (configureExtraRoutes) {
     configureExtraRoutes(app);

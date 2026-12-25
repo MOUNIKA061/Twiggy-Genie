@@ -63,12 +63,17 @@ export const API_PATHS = {
   health: '/health',
   ready: '/ready',
   status: '/api/v1/status',
+  profile: '/api/profile',
+  mcpToken: '/api/mcp/token',
+  mcpTokens: '/api/mcp/tokens',
   evalToken: '/api/eval/token',
   mcp: MCP_ENDPOINT_PATH,
 } as const;
 
 export const DEFAULT_CONFIRMATION_TTL_SECONDS = 300;
 export const DEFAULT_HIGH_VALUE_ORDER_THRESHOLD_INR = 2000;
+export const DEFAULT_MCP_TOKEN_TTL_DAYS = 30;
+export const DEFAULT_EVAL_TOKEN_TTL_HOURS = 24;
 export const PAISE_PER_RUPEE = 100;
 
 export const EXPECTED_DATASET_COUNTS = {

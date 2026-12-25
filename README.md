@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 2.5 — Containerization & Docker CI (Local Implementation Complete).** Phase 1 foundation, Phase 2 database schema/RLS/seeding (31 pgTAP assertions passing in GitHub Actions + cloud DB seeded/verified), and Phase 2.5 Dockerfiles, Compose config, and Docker Validation workflow are complete. Auth flows, Commerce APIs, MCP server tools, and the Genie AI agent remain planned for Phase 3+.
+> **Current status:** **Phase 3 — Authentication, User Profiles & MCP Token Infrastructure (Local Implementation Complete).** Supabase Auth browser flows, protected routes, Bearer JWT middleware, `/api/profile`, `/api/mcp/token*`, and `POST /api/eval/token` are implemented. Commerce APIs, MCP Streamable HTTP transport (`/mcp`), and the Genie AI agent remain planned for Phase 4+.
 
 ## Technology Stack
 
@@ -100,34 +100,52 @@ npm run dev:web
 
 ### Backend (`apps/server/.env.example`)
 
-| Variable                     | Default / Example       | Purpose                                       |
-| ---------------------------- | ----------------------- | --------------------------------------------- |
-| `NODE_ENV`                   | `development`           | `development`, `test`, or `production`        |
-| `PORT`                       | `4000`                  | HTTP server port                              |
-| `LOG_LEVEL`                  | `info`                  | Pino log level                                |
-| `FRONTEND_URL`               | `http://localhost:5173` | Allowed CORS origin                           |
-| `PUBLIC_BACKEND_URL`         | `http://localhost:4000` | Public backend URL for callbacks/MCP metadata |
-| `SUPABASE_URL`               | _(empty)_               | Supabase project URL                          |
-| `SUPABASE_PUBLISHABLE_KEY`   | _(empty)_               | Supabase public key                           |
-| `SUPABASE_SECRET_KEY`        | _(empty)_               | **Server-only** privileged Supabase key       |
-| `GEMINI_API_KEY`             | _(empty)_               | **Server-only** Gemini API key                |
-| `GEMINI_MODEL`               | _(empty)_               | Gemini model identifier                       |
-| `CONFIRMATION_TTL_SECONDS`   | `300`                   | Expiry window for order confirmations         |
-| `HIGH_VALUE_ORDER_THRESHOLD` | `2000`                  | Extra-confirmation threshold in INR           |
+| Variable                       | Default / Example       | Purpose                                       |
+| ------------------------------ | ----------------------- | --------------------------------------------- |
+| `NODE_ENV`                     | `development`           | `development`, `test`, or `production`        |
+| `PORT`                         | `4000`                  | HTTP server port                              |
+| `LOG_LEVEL`                    | `info`                  | Pino log level                                |
+| `FRONTEND_URL`                 | `http://localhost:5173` | Allowed CORS origin                           |
+| `PUBLIC_BACKEND_URL`           | `http://localhost:4000` | Public backend URL for callbacks/MCP metadata |
+| `SUPABASE_URL`                 | _(empty)_               | Supabase project URL                          |
+| `SUPABASE_PUBLISHABLE_KEY`     | _(empty)_               | Supabase public key                           |
+| `SUPABASE_SECRET_KEY`          | _(empty)_               | **Server-only** privileged Supabase key       |
+| `GEMINI_API_KEY`               | _(empty)_               | **Server-only** Gemini API key                |
+| `GEMINI_MODEL`                 | _(empty)_               | Gemini model identifier                       |
+| `CONFIRMATION_TTL_SECONDS`     | `300`                   | Expiry window for order confirmations         |
+| `HIGH_VALUE_ORDER_THRESHOLD`   | `2000`                  | Extra-confirmation threshold in INR           |
+| `MCP_TOKEN_TTL_DAYS`           | `30`                    | Default expiration window for user MCP tokens |
+| `EVAL_TOKEN_TTL_HOURS`         | `24`                    | Expiration window for eval session MCP tokens |
+| `EVAL_RATE_LIMIT_MAX_REQUESTS` | `30`                    | Max `/api/eval/token` requests per 15 min     |
 
-## Available Endpoints (Phase 1)
+## Available Endpoints (Phase 3)
 
-| Method & Path        | Response                             | Purpose                                                                  |
-| -------------------- | ------------------------------------ | ------------------------------------------------------------------------ |
-| `GET /health`        | `200 OK`                             | Process liveness check                                                   |
-| `GET /ready`         | `200 OK` / `503 Service Unavailable` | Honest dependency readiness (`not_configured` / `unavailable` / `ready`) |
-| `GET /api/v1/status` | `200 OK`                             | Phase status, active capabilities, and required public contract names    |
+| Method & Path               | Auth                | Purpose                                                                    |
+| --------------------------- | ------------------- | -------------------------------------------------------------------------- |
+| `GET /health`               | Public              | Process liveness check                                                     |
+| `GET /ready`                | Public              | Honest dependency readiness (`Supabase Auth`, `PostgreSQL`, `Gemini`)      |
+| `GET /api/v1/status`        | Public              | Phase status, active capabilities, and required public contract names      |
+| `GET /api/profile`          | Bearer JWT          | Read own profile (idempotently initializes empty row on first call)        |
+| `PATCH /api/profile`        | Bearer JWT          | Update allowed profile fields (INR→paise, allergen normalization, strict)  |
+| `POST /api/mcp/token`       | Bearer JWT          | Generate 256-bit opaque MCP token (SHA-256 hash stored, raw shown once)    |
+| `GET /api/mcp/tokens`       | Bearer JWT          | List own token metadata (never returns `token_hash`)                       |
+| `DELETE /api/mcp/token/:id` | Bearer JWT          | Revoke own MCP token (cross-user returns `404`)                            |
+| `POST /api/eval/token`      | Public (rate-limit) | Create isolated evaluation user + profile + scoped MCP token (`{ token }`) |
+
+Example evaluation token request:
+
+```bash
+curl -X POST http://localhost:4000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanuts"],"city":"Hyderabad","budget":500}'
+```
+
+Response: `{"token":"twg_mcp_..."}`
 
 ### Preserved Public Contracts (Future Phases)
 
 - MCP Streamable HTTP endpoint: `/mcp`
 - Required MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
-- Evaluation token endpoint: `POST /api/eval/token`
 
 ## Documentation
 
