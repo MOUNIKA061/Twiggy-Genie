@@ -86,3 +86,18 @@ This document records actual AI assistance used during development.
 
 - Real end-to-end Supabase Auth email/session round-trips and password reset delivery require manual verification against the configured Supabase Cloud project and dashboard redirect URL settings.
 - Frontend React DOM rendering tests (jsdom / Testing Library / Playwright) are deferred until browser test tooling is installed.
+
+## Phase 3.1 — Brevo Transactional Email Integration (2026-12-26)
+
+### Task Performed
+
+- Created 4 branded, mobile-responsive HTML email templates under `supabase/templates/` (`confirm-signup.html`, `reset-password.html`, `change-email.html`, `magic-link.html`) preserving official Supabase GoTrue variables (`{{ .ConfirmationURL }}`, `{{ .Email }}`, `{{ .NewEmail }}`, `{{ .SiteURL }}`).
+- Added `apps/web/src/lib/authErrors.ts` (friendly error mapping, anti-enumeration wording, query/hash expired-link parsing) and `apps/web/src/hooks/useCooldown.ts` (60-second resend cooldown).
+- Enhanced `AuthContext`, `SignupPage`, `LoginPage`, `ForgotPasswordPage`, and `ResetPasswordPage` with `supabase.auth.resend()`, verification-pending view, cooldown timers, double-submit protection, and expired/invalid link handling.
+- Added `docs/EMAIL_SETUP.md` documenting Brevo Custom SMTP vs REST API key, sender/domain verification, dashboard setup, redirect URLs, rate limits, and manual verification steps.
+- Added deterministic tests (`apps/web/tests/auth-email.test.ts`) verifying error mapping, link parsing, and all 4 templates.
+
+### Known Limitations
+
+- Real email delivery through Brevo Custom SMTP is **pending** manual Supabase Dashboard configuration and live inbox verification.
+- Zero new dependencies or migrations were added; no Brevo keys are stored in app `.env` files.

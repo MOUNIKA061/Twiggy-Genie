@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { fetchOwnProfile } from '../lib/api.js';
+import { formatAuthError } from '../lib/authErrors.js';
 import { getSupabaseBrowserClient } from '../lib/supabase.js';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unconfigured';
@@ -17,6 +18,7 @@ export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unco
 export interface AuthActionResult {
   error: string | null;
   requiresEmailConfirmation?: boolean;
+  emailUnconfirmed?: boolean;
 }
 
 export interface AuthContextValue {
@@ -30,6 +32,7 @@ export interface AuthContextValue {
   refreshProfile: () => Promise<ProfileResponse | null>;
   signIn: (email: string, password: string) => Promise<AuthActionResult>;
   signUp: (email: string, password: string) => Promise<AuthActionResult>;
+  resendConfirmationEmail: (email: string) => Promise<AuthActionResult>;
   signOut: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<AuthActionResult>;
   updatePassword: (newPassword: string) => Promise<AuthActionResult>;
@@ -129,7 +132,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (error) {
-        return { error: error.message };
+        const emailUnconfirmed = error.message.toLowerCase().includes('email not confirmed');
+        return {
+          error: formatAuthError(error.message, 'login'),
+          emailUnconfirmed,
+        };
       }
       return { error: null };
     },
@@ -151,13 +158,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (error) {
-        return { error: error.message };
+        return { error: formatAuthError(error.message, 'signup') };
       }
 
       return {
         error: null,
         requiresEmailConfirmation: !data.session,
       };
+    },
+    [supabase],
+  );
+
+  const resendConfirmationEmail = useCallback(
+    async (email: string): Promise<AuthActionResult> => {
+      if (!supabase) {
+        return { error: 'Supabase authentication is not configured in apps/web/.env.' };
+      }
+
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: email.trim(),
+        options: {
+          emailRedirectTo: `${window.location.origin}/login`,
+        },
+      });
+
+      if (error) {
+        return { error: formatAuthError(error.message, 'resend') };
+      }
+
+      return { error: null };
     },
     [supabase],
   );
@@ -182,7 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (error) {
-        return { error: error.message };
+        return { error: formatAuthError(error.message, 'reset') };
       }
       return { error: null };
     },
@@ -197,7 +227,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) {
-        return { error: error.message };
+        return { error: formatAuthError(error.message, 'update_password') };
       }
       return { error: null };
     },
@@ -216,6 +246,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshProfile,
       signIn,
       signUp,
+      resendConfirmationEmail,
       signOut,
       requestPasswordReset,
       updatePassword,
@@ -229,6 +260,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshProfile,
       signIn,
       signUp,
+      resendConfirmationEmail,
       signOut,
       requestPasswordReset,
       updatePassword,

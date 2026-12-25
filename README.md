@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 3 — Authentication, User Profiles & MCP Token Infrastructure (Local Implementation Complete).** Supabase Auth browser flows, protected routes, Bearer JWT middleware, `/api/profile`, `/api/mcp/token*`, and `POST /api/eval/token` are implemented. Commerce APIs, MCP Streamable HTTP transport (`/mcp`), and the Genie AI agent remain planned for Phase 4+.
+> **Current status:** **Phase 3.1 — Brevo Transactional Email Integration (Local Implementation Complete).** Branded Supabase email templates, verification-pending resend flow with 60s cooldown, expired-link handling, and Brevo Custom SMTP documentation are complete. Real email delivery verification requires configuring Brevo SMTP credentials inside Supabase Cloud Dashboard (see [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md)). Commerce APIs, MCP transport (`/mcp`), and the Genie AI agent remain planned for Phase 4+.
 
 ## Technology Stack
 
@@ -154,6 +154,7 @@ Response: `{"token":"twg_mcp_..."}`
 - [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — Proposed Phase 2 PostgreSQL schema & RLS plan
 - [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) — Phase 1 implemented tests and future test matrix
 - [docs/DOCKER_SETUP.md](docs/DOCKER_SETUP.md) — Container architecture, multi-stage builds, ports, and Docker CI
+- [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md) — Brevo Custom SMTP setup, branded templates, redirect URLs, and troubleshooting
 - [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during Phase 1
 
 ## Planned Deployment (Not Active in Phase 1)

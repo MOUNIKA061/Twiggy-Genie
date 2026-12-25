@@ -5,9 +5,13 @@ import { Button } from '../components/ui/Button.js';
 import { Card, CardContent, CardHeader } from '../components/ui/Card.js';
 import { Alert, Input, Label } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
+import { useCooldown } from '../hooks/useCooldown.js';
+import { RESEND_COOLDOWN_SECONDS } from '../lib/authErrors.js';
 
 export function ForgotPasswordPage() {
   const { status, requestPasswordReset } = useAuth();
+  const cooldown = useCooldown(RESEND_COOLDOWN_SECONDS);
+
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -15,6 +19,7 @@ export function ForgotPasswordPage() {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting || cooldown.isCoolingDown) return;
     setError(null);
     setSent(false);
     setSubmitting(true);
@@ -28,6 +33,7 @@ export function ForgotPasswordPage() {
     }
 
     setSent(true);
+    cooldown.start();
   };
 
   return (
@@ -45,7 +51,8 @@ export function ForgotPasswordPage() {
         {error ? <Alert variant="error">{error}</Alert> : null}
         {sent ? (
           <Alert variant="success">
-            If an account exists for that email, a password reset link has been sent.
+            If an account exists for that email, a password reset link has been sent. Please check
+            your inbox and spam folder.
           </Alert>
         ) : null}
 
@@ -66,9 +73,13 @@ export function ForgotPasswordPage() {
           <Button
             type="submit"
             className="w-full"
-            disabled={submitting || status === 'unconfigured'}
+            disabled={submitting || cooldown.isCoolingDown || status === 'unconfigured'}
           >
-            {submitting ? 'Sending link…' : 'Send reset link'}
+            {submitting
+              ? 'Sending link…'
+              : cooldown.isCoolingDown
+                ? `Send again in ${cooldown.secondsLeft}s`
+                : 'Send reset link'}
           </Button>
         </form>
 

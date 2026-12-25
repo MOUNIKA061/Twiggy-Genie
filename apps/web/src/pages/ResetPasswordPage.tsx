@@ -1,14 +1,18 @@
 import { ShieldCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/Button.js';
 import { Card, CardContent, CardHeader } from '../components/ui/Card.js';
 import { Alert, Input, Label } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
+import { parseAuthLinkError } from '../lib/authErrors.js';
 
 export function ResetPasswordPage() {
   const { status, updatePassword } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
+
+  const linkError = parseAuthLinkError(location.search, location.hash);
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -18,6 +22,7 @@ export function ResetPasswordPage() {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting || done) return;
     setError(null);
 
     if (password.length < 6) {
@@ -55,7 +60,15 @@ export function ResetPasswordPage() {
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
-        {status !== 'authenticated' && status !== 'loading' ? (
+        {linkError ? (
+          <Alert variant="error">
+            {linkError}{' '}
+            <Link to="/forgot-password" className="font-medium underline">
+              Request a new reset link
+            </Link>
+            .
+          </Alert>
+        ) : status !== 'authenticated' && status !== 'loading' ? (
           <Alert variant="warning">
             No active recovery session detected. Please request a fresh link from{' '}
             <Link to="/forgot-password" className="font-medium underline">

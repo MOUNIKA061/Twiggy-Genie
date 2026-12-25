@@ -1,10 +1,12 @@
-import { LogIn } from 'lucide-react';
+import { LogIn, RefreshCw } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/Button.js';
 import { Card, CardContent, CardHeader } from '../components/ui/Card.js';
 import { Alert, Input, Label } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
+import { useCooldown } from '../hooks/useCooldown.js';
+import { parseAuthLinkError, RESEND_COOLDOWN_SECONDS } from '../lib/authErrors.js';
 
 function getSafeNextPath(raw: string | null): string | null {
   if (!raw) return null;
@@ -13,14 +15,21 @@ function getSafeNextPath(raw: string | null): string | null {
 }
 
 export function LoginPage() {
-  const { status, profile, profileLoading, signIn } = useAuth();
+  const { status, profile, profileLoading, signIn, resendConfirmationEmail } = useAuth();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const cooldown = useCooldown(RESEND_COOLDOWN_SECONDS);
+
   const nextPath = getSafeNextPath(searchParams.get('next'));
+  const linkError = parseAuthLinkError(location.search, location.hash);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [showResend, setShowResend] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resendNotice, setResendNotice] = useState<string | null>(null);
 
   if (status === 'authenticated' && !profileLoading) {
     if (profile && !profile.is_complete) {
@@ -31,7 +40,10 @@ export function LoginPage() {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
+    setResendNotice(null);
+    setShowResend(false);
     setSubmitting(true);
 
     const result = await signIn(email, password);
@@ -39,7 +51,30 @@ export function LoginPage() {
 
     if (result.error) {
       setError(result.error);
+      if (result.emailUnconfirmed) {
+        setShowResend(true);
+      }
     }
+  };
+
+  const handleResend = async () => {
+    if (!email.trim() || resending || cooldown.isCoolingDown) return;
+    setError(null);
+    setResendNotice(null);
+    setResending(true);
+
+    const result = await resendConfirmationEmail(email);
+    setResending(false);
+
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+
+    setResendNotice(
+      'If this account is awaiting confirmation, a fresh verification email has been sent.',
+    );
+    cooldown.start();
   };
 
   return (
@@ -61,7 +96,29 @@ export function LoginPage() {
           </Alert>
         ) : null}
 
+        {linkError ? <Alert variant="warning">{linkError}</Alert> : null}
         {error ? <Alert variant="error">{error}</Alert> : null}
+        {resendNotice ? <Alert variant="success">{resendNotice}</Alert> : null}
+
+        {showResend ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full"
+            disabled={resending || cooldown.isCoolingDown}
+            onClick={() => void handleResend()}
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${resending ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {resending
+              ? 'Sending…'
+              : cooldown.isCoolingDown
+                ? `Resend confirmation in ${cooldown.secondsLeft}s`
+                : 'Resend confirmation email'}
+          </Button>
+        ) : null}
 
         <form className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
           <div className="space-y-1.5">

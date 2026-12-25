@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Your Twiggy Genie sign-in link</title>
+  </head>
+  <body
+    style="
+      margin: 0;
+      padding: 0;
+      background-color: #fafaf9;
+      font-family:
+        Inter,
+        -apple-system,
+        BlinkMacSystemFont,
+        'Segoe UI',
+        Roboto,
+        sans-serif;
+      color: #1c1917;
+    "
+  >
+    <table
+      role="presentation"
+      width="100%"
+      cellspacing="0"
+      cellpadding="0"
+      style="background-color: #fafaf9; padding: 32px 16px"
+    >
+      <tr>
+        <td align="center">
+          <table
+            role="presentation"
+            width="100%"
+            cellspacing="0"
+            cellpadding="0"
+            style="
+              max-width: 560px;
+              background-color: #ffffff;
+              border: 1px solid #e7e5e4;
+              border-radius: 16px;
+              overflow: hidden;
+            "
+          >
+            <tr>
+              <td
+                style="
+                  padding: 24px 32px;
+                  border-bottom: 1px solid #f5f5f4;
+                  background-color: #fff7ed;
+                "
+              >
+                <table role="presentation" cellspacing="0" cellpadding="0">
+                  <tr>
+                    <td
+                      style="
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 8px;
+                        background-color: #ea580c;
+                        text-align: center;
+                        color: #ffffff;
+                        font-weight: 700;
+                        font-size: 18px;
+                        line-height: 36px;
+                      "
+                    >
+                      T
+                    </td>
+                    <td
+                      style="
+                        padding-left: 12px;
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: #1c1917;
+                        letter-spacing: -0.02em;
+                      "
+                    >
+                      Twiggy Genie
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 32px">
+                <h1
+                  style="
+                    margin: 0 0 12px 0;
+                    font-size: 22px;
+                    line-height: 1.3;
+                    font-weight: 700;
+                    color: #1c1917;
+                  "
+                >
+                  Sign in to Twiggy Genie
+                </h1>
+                <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #57534e">
+                  Use the one-time link below to sign in to your account (<strong
+                    >{{ .Email }}</strong
+                  >).
+                </p>
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin: 24px 0">
+                  <tr>
+                    <td style="border-radius: 8px; background-color: #ea580c">
+                      <a
+                        href="{{ .ConfirmationURL }}"
+                        style="
+                          display: inline-block;
+                          padding: 12px 24px;
+                          font-size: 15px;
+                          font-weight: 600;
+                          color: #ffffff;
+                          text-decoration: none;
+                          border-radius: 8px;
+                        "
+                      >
+                        Sign in to Twiggy Genie
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin: 0 0 8px 0; font-size: 13px; line-height: 1.5; color: #78716c">
+                  If the button above doesn&apos;t work, copy and paste this link into your browser:
+                </p>
+                <p
+                  style="
+                    margin: 0 0 24px 0;
+                    font-size: 12px;
+                    line-height: 1.5;
+                    word-break: break-all;
+                    color: #c2410c;
+                  "
+                >
+                  <a
+                    href="{{ .ConfirmationURL }}"
+                    style="color: #c2410c; text-decoration: underline"
+                  >
+                    {{ .ConfirmationURL }}
+                  </a>
+                </p>
+                <div
+                  style="
+                    border-top: 1px solid #f5f5f4;
+                    padding-top: 16px;
+                    font-size: 12px;
+                    line-height: 1.5;
+                    color: #78716c;
+                  "
+                >
+                  <strong>Security notice:</strong> This link expires shortly and can only be used
+                  once. If you did not request this sign-in link, you can safely ignore this email.
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td
+                style="
+                  padding: 16px 32px;
+                  background-color: #fafaf9;
+                  border-top: 1px solid #f5f5f4;
+                  font-size: 12px;
+                  color: #78716c;
+                "
+              >
+                Twiggy Genie · Safety-first AI food ordering ·
+                <a href="{{ .SiteURL }}" style="color: #78716c">{{ .SiteURL }}</a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
