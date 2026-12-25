@@ -9,7 +9,9 @@ COPY packages/shared/package.json ./packages/shared/
 COPY apps/server/package.json ./apps/server/
 COPY apps/web/package.json ./apps/web/
 
-RUN npm ci --workspace=@twiggy/shared --workspace=@twiggy/web --include-workspace-root=false
+# Install root and workspace dependencies (including root devDependencies such as TypeScript
+# and @types/node) explicitly so builds succeed even if NODE_ENV=production is set.
+RUN npm ci --include=dev
 
 COPY tsconfig.base.json ./
 COPY packages/shared ./packages/shared

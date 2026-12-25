@@ -47,6 +47,15 @@ jobs:
           echo "Frontend container UID: ${FRONTEND_UID}"
           test "${FRONTEND_UID}" != "0"
 
+          # Verify compiled @twiggy/shared workspace link resolves in the production backend image.
+          docker run --rm --entrypoint node twiggy-genie-backend:local -e "import('@twiggy/shared').then(m => { if (!Array.isArray(m.MCP_TOOL_NAMES) || m.MCP_TOOL_NAMES.length !== 8) process.exit(1); console.log('Backend runtime resolved @twiggy/shared successfully.'); })"
+
+          # Verify dev-only pino-pretty and TypeScript are excluded from the backend runtime image.
+          if docker run --rm --entrypoint sh twiggy-genie-backend:local -c "test -e /app/node_modules/.bin/tsc || test -d /app/node_modules/pino-pretty"; then
+            echo "ERROR: Found devDependencies inside backend runtime image"
+            exit 1
+          fi
+
           # Ensure no real .env files were baked into either image.
           if docker run --rm --entrypoint sh twiggy-genie-backend:local -c "find /app -maxdepth 4 -name '.env*' ! -name '.env.example' | grep -q ."; then
             echo "ERROR: Found unexpected .env file inside backend image"
@@ -90,7 +99,7 @@ jobs:
 
       - name: Smoke test backend endpoints, shell-mode readiness, and CORS
         run: |
-          node - <<'EOF'
+          node --input-type=module - <<'EOF'
           import assert from 'node:assert/strict';
 
           const healthRes = await fetch('http://127.0.0.1:4000/health', {
@@ -125,7 +134,7 @@ jobs:
 
       - name: Smoke test frontend HTTP serving and SPA route fallback
         run: |
-          node - <<'EOF'
+          node --input-type=module - <<'EOF'
           import assert from 'node:assert/strict';
 
           for (const route of ['/', '/genie', '/orders/demo-123', '/developers']) {

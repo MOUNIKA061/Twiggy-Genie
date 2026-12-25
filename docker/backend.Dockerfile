@@ -10,7 +10,9 @@ COPY packages/shared/package.json ./packages/shared/
 COPY apps/server/package.json ./apps/server/
 COPY apps/web/package.json ./apps/web/
 
-RUN npm ci --workspace=@twiggy/shared --workspace=@twiggy/server --include-workspace-root=false
+# Install root and workspace dependencies (including root devDependencies such as TypeScript
+# and @types/node) explicitly so builds succeed even if NODE_ENV=production is set.
+RUN npm ci --include=dev
 
 FROM node:22.19.0-alpine AS builder
 WORKDIR /app
@@ -31,7 +33,7 @@ COPY packages/shared/package.json ./packages/shared/
 COPY apps/server/package.json ./apps/server/
 COPY apps/web/package.json ./apps/web/
 
-# Omit devDependencies (no TypeScript, Vitest, ESLint, pino-pretty, Supabase CLI, or React).
+# Omit devDependencies and root-only tooling; keep @twiggy/shared and @twiggy/server runtime deps.
 RUN npm ci --omit=dev --workspace=@twiggy/shared --workspace=@twiggy/server --include-workspace-root=false
 
 FROM node:22.19.0-alpine AS runtime
