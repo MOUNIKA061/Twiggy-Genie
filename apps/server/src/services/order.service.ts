@@ -30,7 +30,10 @@ import {
   type OrderItemDbRow,
 } from '../repositories/commerce.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
-import { getPendingOrderTransitions } from '../simulator/orderLifecycle.js';
+import {
+  getPendingOrderTransitions,
+  type OrderLifecycleOptions,
+} from '../simulator/orderLifecycle.js';
 import { AppError } from '../utils/errors.js';
 import {
   recordCheckoutRpcDuration,
@@ -645,8 +648,12 @@ async function advanceAndSyncOrder(
   adminClient: SupabaseClient,
   order: OrderDbRow,
   now: Date,
+  lifecycleOptions?: OrderLifecycleOptions,
 ): Promise<OrderDbRow> {
-  const transitions = getPendingOrderTransitions(order.status, order.created_at, now);
+  const transitions = getPendingOrderTransitions(order.status, order.created_at, now, {
+    ...lifecycleOptions,
+    estimatedDeliveryMinutes: order.estimated_delivery_minutes,
+  });
   let current = order;
 
   for (const nextStatus of transitions) {
@@ -671,13 +678,14 @@ export async function listOrders(
   adminClient: SupabaseClient,
   userId: string,
   now: Date = new Date(),
+  lifecycleOptions?: OrderLifecycleOptions,
 ): Promise<OrderDto[]> {
   setTimingOperation('list_orders');
   const rawOrders = await listOrdersByUser(adminClient, userId);
   if (rawOrders.length === 0) return [];
 
   const syncedOrders = await Promise.all(
-    rawOrders.map((order) => advanceAndSyncOrder(adminClient, order, now)),
+    rawOrders.map((order) => advanceAndSyncOrder(adminClient, order, now, lifecycleOptions)),
   );
   const allItems = await listOrderItemsByOrderIds(
     adminClient,
@@ -711,6 +719,7 @@ export async function getOrder(
   userId: string,
   orderId: string,
   now: Date = new Date(),
+  lifecycleOptions?: OrderLifecycleOptions,
 ): Promise<OrderDto> {
   setTimingOperation('get_order');
   const existing = await findOrderByIdAndUser(adminClient, orderId, userId);
@@ -722,7 +731,7 @@ export async function getOrder(
     });
   }
 
-  const synced = await advanceAndSyncOrder(adminClient, existing, now);
+  const synced = await advanceAndSyncOrder(adminClient, existing, now, lifecycleOptions);
   const [items, restaurant] = await Promise.all([
     listOrderItemsByOrderIds(adminClient, [synced.id]),
     findRestaurantById(adminClient, synced.restaurant_id),
@@ -738,6 +747,7 @@ export async function cancelOrder(
   input: CancelOrderRequest,
   now: Date = new Date(),
   diagnostics?: OrderDiagnosticContext,
+  lifecycleOptions?: OrderLifecycleOptions,
 ): Promise<OrderDto> {
   setTimingOperation('cancel_order');
   // Bring status up to date before attempting atomic cancellation inside Postgres.
@@ -749,7 +759,7 @@ export async function cancelOrder(
       message: 'Order not found for this account',
     });
   }
-  await advanceAndSyncOrder(adminClient, existing, now);
+  await advanceAndSyncOrder(adminClient, existing, now, lifecycleOptions);
 
   const rpcStart = performance.now();
   const { data, error } = await adminClient.rpc('cancel_order_atomic', {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rankDishCandidates, type CandidateDish } from '../../src/genie/discovery.js';
 import { classifyAiProviderError } from '../../src/genie/errors.js';
+import { resolveMealContext } from '../../src/genie/mealContext.js';
 import { estimateModelCostUsd } from '../../src/genie/model.js';
 import { buildGenieSystemPrompt } from '../../src/genie/systemPrompt.js';
 
@@ -64,8 +65,10 @@ describe('Genie discovery, prompt safety, cost estimator & error classification'
         updated_at: new Date().toISOString(),
       },
       activeCartSummary: 'empty',
+      recentOrdersSummary: 'none',
       lastRecommendationsSummary: 'none',
       pendingApprovalSummary: 'none',
+      mealContext: resolveMealContext(new Date('2026-12-26T07:30:00Z')),
     });
 
     expect(prompt).toContain('Hyderabad');
@@ -73,7 +76,7 @@ describe('Genie discovery, prompt safety, cost estimator & error classification'
     expect(prompt).toContain('₹500');
     expect(prompt).not.toContain('42 Secret Apartment Street');
     expect(prompt).not.toContain('GEMINI_API_KEY=');
-    expect(prompt).toContain('untrusted external data');
+    expect(prompt).toContain('untrusted data');
   });
 
   it('computes verified cost for gemini-3.5-flash-lite and gemini-2.5-flash and returns null for unverified models', () => {

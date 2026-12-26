@@ -34,7 +34,9 @@ export interface ConversationDetailResponse {
 
 export type GenieStreamEvent =
   | { type: 'conversation'; conversationId: string; title: string }
+  | { type: 'progress'; message: string }
   | { type: 'text_delta'; delta: string }
+  | { type: 'provider_fallback'; from: string; to: string; model: string; reason: string }
   | {
       type: 'tool_start';
       callId: string;
@@ -60,6 +62,7 @@ export type GenieStreamEvent =
   | { type: 'cart_updated'; cart: CartDto }
   | { type: 'approval_required'; preview: GenieApprovalPreview }
   | { type: 'order_result'; order: OrderDto }
+  | { type: 'order_list'; orders: OrderDto[] }
   | { type: 'error'; code: string; message: string; recoverable: boolean }
   | { type: 'done'; conversationId: string; messageId: string; metrics: GenieTurnMetrics };
 

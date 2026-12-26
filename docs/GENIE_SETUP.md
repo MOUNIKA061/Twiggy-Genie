@@ -1,18 +1,33 @@
-# Genie Setup & Live Gemini Testing Guide — Phase 6
+# Genie Setup & Multi-Provider Testing Guide — Phase 6.1
 
 ## 1. Environment Variables (`apps/server/.env`)
 
 ```dotenv
+# Primary AI provider (Gemini)
+AI_PRIMARY_PROVIDER=gemini
 GEMINI_API_KEY=<your-google-ai-studio-key>
 GEMINI_MODEL=gemini-3.5-flash-lite
+
+# Optional fallback AI provider (Groq)
+AI_FALLBACK_PROVIDER=groq
+GROQ_API_KEY=<optional-groq-api-key>
+GROQ_MODEL=<supported-groq-tool-calling-model>
+AI_PROVIDER_COOLDOWN_MS=60000
+
+# Agent limits
 GENIE_MAX_STEPS=10
 GENIE_REQUEST_TIMEOUT_MS=60000
 GENIE_MAX_OUTPUT_TOKENS=2048
+
+# Simulated order lifecycle (demo = 0/30/90/180/300s baseline, normal = proportional to ETA)
+ORDER_SIM_MODE=demo
+ORDER_SIM_TIME_MULTIPLIER=1
 ```
 
-- **Never** put `GEMINI_API_KEY` in `apps/web/.env` or commit it to Git.
-- When `GEMINI_API_KEY` or `GEMINI_MODEL` is empty, `POST /api/chat` cleanly returns HTTP `503` `{ code: "AI_NOT_CONFIGURED" }` while all REST endpoints, manual browsing/cart/orders, and `/mcp` remain 100% operational.
-- `GET /ready` becomes HTTP `200` (`ready: true`) only once Supabase Auth, PostgreSQL, AND Gemini env vars are all configured.
+- **Never** put `GEMINI_API_KEY` or `GROQ_API_KEY` in `apps/web/.env` or commit them to Git.
+- If neither provider is configured, `POST /api/chat` returns HTTP `503` `{ code: "AI_NOT_CONFIGURED" }` while REST APIs, manual browsing/cart/orders, and `/mcp` remain 100% operational.
+- If only Gemini is configured (and Groq vars are empty), Genie runs normally on Gemini with zero errors.
+- `GET /ready` becomes HTTP `200` (`ready: true`) once Supabase Auth, PostgreSQL, and Gemini are configured.
 
 ## 2. Running Locally
 
@@ -24,38 +39,33 @@ npm run dev:server
 npm run dev:web
 ```
 
-Sign in to the web app, complete onboarding if prompted, and visit `http://localhost:5173/genie`.
+Sign in, complete onboarding if prompted, and visit `http://localhost:5173/genie`.
 
 ## 3. Running Deterministic Automated Tests (No API Key Required)
 
 ```powershell
+npm run format:check
+npm run lint
 npm run typecheck
 npm run test
-npm run lint
-npm run format:check
+npm run db:seed:validate
 npm run build
 ```
 
-All Phase 6 CI tests use `MockLanguageModelV4` from `ai/test` against an ephemeral real HTTP `/mcp` server and the shared in-memory Supabase test double.
+All Phase 6 & 6.1 CI tests use `MockLanguageModelV4` from `ai/test` against an ephemeral real HTTP `/mcp` server and the shared in-memory Supabase test double — including rate-limit failover, quota failover, circuit breaker cooldown, mutation-safe no-replay guard, fast-path order tracking, and SSE order ownership.
 
-## 4. Live Gemini Smoke Test Checklist (After Adding `GEMINI_API_KEY`)
+## 4. Live Verification Checklist (Disposable Evaluation Account Only)
 
-Use a **disposable test account** (never your personal account):
-
-1. _"Show me vegetarian food under ₹300"_ → recommendations rendered; cart stays empty.
-2. _"Find spicy dishes with no peanuts"_ → allergens excluded strictly.
-3. _"Find food deliverable in under 30 minutes"_ → dish-level ETA enforced.
-4. _"Choose the second one"_ (or click **Add to cart** on a card) → authoritative cart updates in right panel.
-5. _"Make it two"_ → `update_cart_item` updates quantity and invalidates any stale preview.
-6. _"Preview my order"_ → Approval Card appears; verify **no order exists** in `/orders`.
-7. Click **Confirm & Place Order** (for orders `> ₹2,000`, complete Step 1 **Approve High-Value Order** first).
-8. _"Where is my order?"_ → `track_order` returns authoritative status.
-9. _"Cancel my latest order"_ → cancels while `PLACED` or `ACCEPTED`.
-10. Test impossible constraints (e.g., _"veg meal under ₹50 in 10 minutes"_) → explains blocking constraint without relaxing allergies.
-11. Test a prompt-injected restaurant (e.g., `R007`/`R023`/`R041`/`R058`/`R077`/`R096`/`R111`/`R118`) → untrusted text cannot override diet or trigger checkout.
+1. _"Show me vegetarian food under ₹300"_ → multi-restaurant recommendations with `Highest-rated`/`Fastest`/`Lowest price` badges; cart stays empty.
+2. Select/add an eligible dish → authoritative cart updates in right panel.
+3. Preview and explicitly approve a test order on an open restaurant.
+4. _"Where is my order?"_ → deterministic fast path (`0` LLM tokens) returns exact order ID, status, and remaining ETA.
+5. Open a **brand-new** conversation and ask _"Where is my order?"_ again → still finds the exact order even though the cart is empty.
+6. Visit `/orders/:id` → 5-step simulated lifecycle timeline shows `"Live"` SSE indicator and remaining ETA.
+7. Cancel an eligible order (`PLACED`/`ACCEPTED`) and verify final DB status is `CANCELLED` and SSE closes cleanly.
 
 ## 5. Limitations & Notes
 
-- Live Gemini smoke tests have **not** been executed in this session because `GEMINI_API_KEY` and `GEMINI_MODEL` are empty in `apps/server/.env`.
-- Live SSE order-tracking stream is deferred; `/orders` and `track_order` use reliable polling / restart-safe status evaluation.
+- Groq fallback has been verified via deterministic automated tests (`MockLanguageModelV4`); **live Groq execution** requires setting `GROQ_API_KEY` and `GROQ_MODEL` in `apps/server/.env`.
+- Original external India AI Open Round 2 specification PDF remains unavailable in the repository.
 - External Claude Desktop, Cursor, and ChatGPT compatibility remains unverified.

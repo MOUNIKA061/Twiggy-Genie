@@ -34,6 +34,13 @@ const envSchema = z.object({
 
   GEMINI_API_KEY: optionalString,
   GEMINI_MODEL: optionalString,
+  GROQ_API_KEY: optionalString,
+  GROQ_MODEL: optionalString,
+  AI_PRIMARY_PROVIDER: z.enum(['gemini', 'groq']).default('gemini'),
+  AI_FALLBACK_PROVIDER: z.enum(['gemini', 'groq', 'none']).default('groq'),
+  AI_PROVIDER_COOLDOWN_MS: z.coerce.number().int().min(1000).max(600_000).default(60_000),
+  ORDER_SIM_MODE: z.enum(['normal', 'demo']).default('demo'),
+  ORDER_SIM_TIME_MULTIPLIER: z.coerce.number().finite().min(1).max(60).default(1),
   GENIE_MAX_STEPS: z.coerce.number().int().min(1).max(20).default(DEFAULT_GENIE_MAX_STEPS),
   GENIE_REQUEST_TIMEOUT_MS: z.coerce
     .number()
@@ -118,4 +125,12 @@ export function isSupabaseConfigured(env: EnvConfig): boolean {
 
 export function isGeminiConfigured(env: EnvConfig): boolean {
   return Boolean(env.GEMINI_API_KEY && env.GEMINI_MODEL);
+}
+
+export function isGroqConfigured(env: EnvConfig): boolean {
+  return Boolean(env.GROQ_API_KEY && env.GROQ_MODEL);
+}
+
+export function isAnyAiProviderConfigured(env: EnvConfig): boolean {
+  return isGeminiConfigured(env) || isGroqConfigured(env);
 }

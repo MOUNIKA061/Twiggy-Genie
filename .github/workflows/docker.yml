@@ -47,8 +47,30 @@ jobs:
           echo "Frontend container UID: ${FRONTEND_UID}"
           test "${FRONTEND_UID}" != "0"
 
-          # Verify compiled @twiggy/shared workspace link resolves in the production backend image.
-          docker run --rm --entrypoint node twiggy-genie-backend:local -e "import('@twiggy/shared').then(m => { if (!Array.isArray(m.MCP_TOOL_NAMES) || m.MCP_TOOL_NAMES.length !== 8) process.exit(1); console.log('Backend runtime resolved @twiggy/shared successfully.'); })"
+          # Verify compiled @twiggy/shared link and all critical backend runtime packages resolve
+          # inside the production (--omit=dev) backend image before starting Compose.
+          docker run --rm --entrypoint node twiggy-genie-backend:local --input-type=module -e "
+            const shared = await import('@twiggy/shared');
+            if (!Array.isArray(shared.MCP_TOOL_NAMES) || shared.MCP_TOOL_NAMES.length !== 8) {
+              throw new Error('Expected 8 MCP tool names from @twiggy/shared');
+            }
+            for (const pkg of [
+              '@modelcontextprotocol/client',
+              '@modelcontextprotocol/server',
+              '@modelcontextprotocol/node',
+              'ai',
+              '@ai-sdk/google',
+              '@ai-sdk/groq',
+              '@supabase/supabase-js',
+              'express',
+              'pino',
+              'zod',
+            ]) {
+              await import(pkg);
+              console.log('Resolved runtime package:', pkg);
+            }
+            console.log('All critical backend runtime dependencies resolved successfully.');
+          "
 
           # Verify dev-only pino-pretty and TypeScript are excluded from the backend runtime image.
           if docker run --rm --entrypoint sh twiggy-genie-backend:local -c "test -e /app/node_modules/.bin/tsc || test -d /app/node_modules/pino-pretty"; then
@@ -68,7 +90,7 @@ jobs:
           fi
 
           # Ensure frontend bundle never embeds secret variable names or internal Docker service URLs.
-          if docker run --rm --entrypoint sh twiggy-genie-frontend:local -c "grep -rE 'SUPABASE_SECRET_KEY|GEMINI_API_KEY|http://backend:4000' /usr/share/nginx/html/assets"; then
+          if docker run --rm --entrypoint sh twiggy-genie-frontend:local -c "grep -rE 'SUPABASE_SECRET_KEY|GEMINI_API_KEY|GROQ_API_KEY|http://backend:4000' /usr/share/nginx/html/assets"; then
             echo "ERROR: Frontend bundle leaked server-only identifier or internal Docker hostname"
             exit 1
           fi
@@ -79,22 +101,35 @@ jobs:
           echo "Image security checks passed."
 
       - name: Start application containers
-        run: docker compose up -d --no-build
+        run: |
+          set -euo pipefail
+          if ! docker compose up -d --no-build --wait --wait-timeout 90; then
+            rc=$?
+            echo "ERROR: docker compose up failed (exit ${rc})"
+            exit "${rc}"
+          fi
 
       - name: Wait for backend and frontend containers to become healthy
         run: |
           set -euo pipefail
           for i in $(seq 1 30); do
-            BACKEND_HEALTH="$(docker inspect --format='{{.State.Health.Status}}' "$(docker compose ps -q backend)")"
-            FRONTEND_HEALTH="$(docker inspect --format='{{.State.Health.Status}}' "$(docker compose ps -q frontend)")"
-            echo "Attempt ${i}/30: backend=${BACKEND_HEALTH}, frontend=${FRONTEND_HEALTH}"
+            BACKEND_ID="$(docker compose ps -aq backend)"
+            FRONTEND_ID="$(docker compose ps -aq frontend)"
+            BACKEND_STATE="$(docker inspect --format='{{.State.Status}}' "${BACKEND_ID}" 2>/dev/null || echo 'missing')"
+            BACKEND_HEALTH="$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${BACKEND_ID}" 2>/dev/null || echo 'missing')"
+            FRONTEND_HEALTH="$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${FRONTEND_ID}" 2>/dev/null || echo 'missing')"
+            echo "Attempt ${i}/30: backend=${BACKEND_STATE}/${BACKEND_HEALTH}, frontend=${FRONTEND_HEALTH}"
             if [ "${BACKEND_HEALTH}" = "healthy" ] && [ "${FRONTEND_HEALTH}" = "healthy" ]; then
               exit 0
+            fi
+            if [ "${BACKEND_STATE}" = "exited" ] || [ "${BACKEND_HEALTH}" = "unhealthy" ]; then
+              echo "ERROR: Backend container entered terminal failure state (${BACKEND_STATE}/${BACKEND_HEALTH})"
+              exit 1
             fi
             sleep 2
           done
           echo "ERROR: Containers did not become healthy in time"
-          docker compose ps
+          docker compose ps -a
           exit 1
 
       - name: Smoke test backend endpoints, shell-mode readiness, and CORS
@@ -128,6 +163,7 @@ jobs:
           const statusBody = await statusRes.json();
           assert.equal(statusBody.data.contracts.mcpEndpoint, '/mcp');
           assert.equal(statusBody.data.contracts.mcpTools.length, 8);
+          assert.equal(statusBody.data.capabilities.genieAgentEnabled, false);
 
           console.log('Backend smoke tests passed (/health, /ready shell contract, /api/v1/status, CORS).');
           EOF
@@ -147,11 +183,21 @@ jobs:
           console.log('Frontend HTTP and SPA fallback smoke tests passed.');
           EOF
 
-      - name: Inspect container logs
+      - name: Inspect container diagnostics and logs
         if: always()
         run: |
-          docker compose ps
-          docker compose logs --no-color --tail=100
+          echo "=== docker compose ps -a ==="
+          docker compose ps -a || true
+          for svc in backend frontend; do
+            CID="$(docker compose ps -aq "${svc}" 2>/dev/null || true)"
+            if [ -n "${CID}" ]; then
+              echo "=== ${svc} container state & health ==="
+              docker inspect --format='Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "${CID}" || true
+              docker inspect --format='{{json .State.Health}}' "${CID}" || true
+            fi
+          done
+          echo "=== docker compose logs ==="
+          docker compose logs --no-color --tail=200 || true
 
       - name: Stop and remove containers
         if: always()

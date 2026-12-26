@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 6 — Genie AI Agent, MCP Integration, Streaming & Safe Ordering (Local Implementation Complete; live Gemini smoke tests pending `GEMINI_API_KEY`).** Natural-language Genie assistant built with Vercel AI SDK (`ai@7.1.20`), `@ai-sdk/google@4.0.149`, and `@modelcontextprotocol/client@2.6.0` connected to the verified `/mcp` server via ephemeral per-turn user-scoped tokens, SSE streaming (`/api/chat`), conversation persistence, dish-level ETA ranking, trusted Approval Card state machine (`POST /api/conversations/:id/approve`), and live TanStack Query cart synchronization. See [docs/GENIE_ARCHITECTURE.md](docs/GENIE_ARCHITECTURE.md), [docs/GENIE_SETUP.md](docs/GENIE_SETUP.md), and [docs/GENIE_SAFETY.md](docs/GENIE_SAFETY.md).
+> **Current status:** **Phase 7 — Genie Live Voice Mode & Core Reliability Fixes (Local Implementation Complete).** Adds hands-free half-duplex browser voice mode (**Genie Live**) and optional composer dictation using Web Speech API (`SpeechRecognition` / `SpeechSynthesis`), safe speech formatting, voice checkout approval guardrails, fixed conversation URL restoration (`/genie/:conversationId`) with epoch-guarded SSE hydration, deterministic absolute quantity semantics (`"make it two"` vs `"add two more"`), `turn_id` deduplication, combined multi-category same-restaurant meal budgets, and persistent turn constraints. See [docs/VOICE_SETUP.md](docs/VOICE_SETUP.md), [docs/GENIE_ARCHITECTURE.md](docs/GENIE_ARCHITECTURE.md), [docs/GENIE_SETUP.md](docs/GENIE_SETUP.md), and [docs/GENIE_SAFETY.md](docs/GENIE_SAFETY.md).
 
 ## Technology Stack
 

@@ -3,10 +3,11 @@ import { ChatRequestSchema } from '@twiggy/shared';
 import type { LanguageModel } from 'ai';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { Logger } from 'pino';
-import { isGeminiConfigured, type EnvConfig } from '../config/env.js';
+import { isAnyAiProviderConfigured, type EnvConfig } from '../config/env.js';
 import { createAdminSupabaseClient, isSupabaseAdminConfigured } from '../db/supabase.js';
 import { runGenieTurn } from '../genie/agent.js';
 import type { GenieMcpSession } from '../genie/mcpClient.js';
+import type { AiProviderId, ResolvedAiProvider } from '../genie/providers.js';
 import { createGenieStreamWriter } from '../genie/stream.js';
 import { AppError } from '../utils/errors.js';
 
@@ -14,6 +15,7 @@ export interface GenieRouteDeps {
   getAdminClient?: () => SupabaseClient;
   modelOverride?: LanguageModel;
   modelNameOverride?: string;
+  providersOverride?: ResolvedAiProvider[];
   mcpEndpointUrl?: string;
   createMcpSession?: (userId: string) => Promise<GenieMcpSession>;
   now?: () => Date;
@@ -50,12 +52,12 @@ export function createChatRouter(
         });
       }
 
-      if (!deps.modelOverride && !isGeminiConfigured(env)) {
+      if (!deps.modelOverride && !deps.providersOverride && !isAnyAiProviderConfigured(env)) {
         throw new AppError({
           statusCode: 503,
           code: 'AI_NOT_CONFIGURED',
           message:
-            'Genie AI is not configured on this server (GEMINI_API_KEY and GEMINI_MODEL are required). Manual browsing, REST API, and MCP endpoints remain available.',
+            'No AI provider is configured on this server (GEMINI_API_KEY/GEMINI_MODEL or GROQ_API_KEY/GROQ_MODEL required). Manual browsing, REST API, and MCP endpoints remain available.',
         });
       }
 
@@ -71,17 +73,27 @@ export function createChatRouter(
         }
       });
 
+      const devProviderHeader =
+        env.NODE_ENV !== 'production' ? req.header('x-twiggy-ai-provider') : undefined;
+      const preferredProvider: AiProviderId | undefined =
+        devProviderHeader === 'gemini' || devProviderHeader === 'groq'
+          ? devProviderHeader
+          : undefined;
+
       await runGenieTurn({
         env,
         adminClient,
         userId: req.auth.userId,
         ...(parsed.conversation_id ? { conversationId: parsed.conversation_id } : {}),
+        ...(parsed.turn_id ? { turnId: parsed.turn_id } : {}),
         userMessage: parsed.message,
         logger,
         emit: (event) => stream.send(event),
         abortSignal: abortController.signal,
         ...(deps.modelOverride ? { modelOverride: deps.modelOverride } : {}),
         ...(deps.modelNameOverride ? { modelNameOverride: deps.modelNameOverride } : {}),
+        ...(deps.providersOverride ? { providersOverride: deps.providersOverride } : {}),
+        ...(preferredProvider ? { preferredProvider } : {}),
         ...(deps.mcpEndpointUrl ? { mcpEndpointUrl: deps.mcpEndpointUrl } : {}),
         ...(deps.createMcpSession
           ? { createMcpSession: () => deps.createMcpSession!(req.auth!.userId) }

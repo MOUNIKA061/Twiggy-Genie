@@ -77,6 +77,10 @@ export const GenieRecommendationItemSchema = z.object({
   allergens: z.array(AllergenSchema),
   reason: z.string(),
   is_alternative: z.boolean().default(false),
+  is_highest_rated: z.boolean().optional(),
+  is_fastest: z.boolean().optional(),
+  is_cheapest: z.boolean().optional(),
+  meal_match: z.boolean().optional(),
 });
 
 export const GenieApprovalPreviewSchema = z.object({
@@ -129,6 +133,8 @@ export const GenieTurnMetricsSchema = z.object({
   input_tokens: z.number().int().min(0).nullable(),
   output_tokens: z.number().int().min(0).nullable(),
   estimated_cost_usd: z.number().nonnegative().nullable(),
+  provider: z.enum(['gemini', 'groq', 'fast_path']).optional(),
+  fallback_used: z.boolean().optional(),
   model: z.string().nullable(),
   pricing_note: z.string().optional(),
 });

@@ -8,7 +8,7 @@ import type {
   GenieTurnMetrics,
   OrderDto,
 } from '@twiggy/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.js';
 import {
   approveConversationOrderApi,
@@ -25,9 +25,20 @@ export interface GenieChatItem {
   content: string;
   toolTrace?: GenieToolTraceItem[];
   recommendations?: GenieRecommendationItem[];
+  orders?: OrderDto[];
+  fallbackNotice?: string;
   metrics?: GenieTurnMetrics;
   order?: OrderDto;
   isStreaming?: boolean;
+}
+
+export interface GenieSendResult {
+  conversationId?: string | undefined;
+  assistantText: string;
+  recommendations: GenieRecommendationItem[];
+  orders: OrderDto[];
+  pendingApproval: GenieApprovalPreview | null;
+  error?: { code?: string; message: string } | undefined;
 }
 
 function hydrateMessage(m: ConversationMessage): GenieChatItem {
@@ -48,23 +59,77 @@ function hydrateMessage(m: ConversationMessage): GenieChatItem {
   };
 }
 
-export function useGenieChat(initialConversationId?: string) {
+export interface UseGenieChatOptions {
+  /** Called once when a new conversation is created on the server so the URL updates cleanly. */
+  onConversationCreated?: (conversationId: string) => void;
+  /** Optional callbacks invoked during live SSE turns (used by Genie Live voice mode). */
+  onTurnProgress?: (message: string) => void;
+}
+
+/**
+ * Authoritative React hook for Twiggy Genie conversations:
+ * - Route conversationId (`initialConversationId`) is the source of truth when switching or refreshing.
+ * - Derives resting messages directly from TanStack Query cache (no stale useEffect hydration bugs!).
+ * - Uses monotonic sessionEpochRef so late SSE events from a previous chat can never leak into a new chat.
+ * - Deduplicates rapid identical submissions on frontend AND sends turn_id for backend idempotency.
+ */
+export function useGenieChat(initialConversationId?: string, options: UseGenieChatOptions = {}) {
   const { user, accessToken } = useAuth();
   const userId = user?.id ?? '';
   const queryClient = useQueryClient();
 
-  const [activeConversationId, setActiveConversationId] = useState<string | undefined>(
-    initialConversationId,
-  );
-  const [messages, setMessages] = useState<GenieChatItem[]>([]);
-  const [pendingApproval, setPendingApproval] = useState<GenieApprovalPreview | null>(null);
+  const [createdConversationId, setCreatedConversationId] = useState<string | undefined>(undefined);
+  const activeConversationId = initialConversationId ?? createdConversationId;
+
+  // Live optimistic/streaming overlay scoped strictly to the conversation ID it belongs to.
+  const [liveOverlay, setLiveOverlay] = useState<{
+    conversationKey: string;
+    messages: GenieChatItem[];
+  } | null>(null);
+  const [pendingApprovalOverride, setPendingApprovalOverride] = useState<{
+    conversationKey: string;
+    preview: GenieApprovalPreview | null;
+  } | null>(null);
+
   const [isStreaming, setIsStreaming] = useState(false);
+  const [progressText, setProgressText] = useState<string | null>(null);
   const [isApproving, setIsApproving] = useState(false);
   const [error, setError] = useState<{ code?: string; message: string } | null>(null);
   const [latestOrder, setLatestOrder] = useState<OrderDto | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
+  const sessionEpochRef = useRef(0);
+  const prevRouteIdRef = useRef<string | undefined>(initialConversationId);
+  const lastSubmissionRef = useRef<{ text: string; atMs: number } | null>(null);
+  const onConversationCreatedRef = useRef(options.onConversationCreated);
+  const onTurnProgressRef = useRef(options.onTurnProgress);
+
+  useEffect(() => {
+    onConversationCreatedRef.current = options.onConversationCreated;
+    onTurnProgressRef.current = options.onTurnProgress;
+  });
+
+  // Cancel any in-flight stream when route conversationId changes (external navigation / back-forward).
+  useEffect(() => {
+    if (prevRouteIdRef.current !== initialConversationId) {
+      // Only abort if the URL wasn't just updated to the newly created conversation we're actively streaming.
+      if (initialConversationId !== createdConversationId) {
+        sessionEpochRef.current += 1;
+        abortRef.current?.abort();
+        abortRef.current = null;
+        inFlightRef.current = false;
+      }
+      prevRouteIdRef.current = initialConversationId;
+    }
+  }, [initialConversationId, createdConversationId]);
+
+  useEffect(() => {
+    return () => {
+      sessionEpochRef.current += 1;
+      abortRef.current?.abort();
+    };
+  }, [userId]);
 
   const conversationsQuery = useQuery({
     queryKey: queryKeys.conversations(userId),
@@ -73,55 +138,133 @@ export function useGenieChat(initialConversationId?: string) {
     staleTime: 15_000,
   });
 
-  useQuery({
+  const conversationQuery = useQuery({
     queryKey: queryKeys.conversation(userId, activeConversationId ?? ''),
-    queryFn: async () => {
-      const data = await fetchConversationDetail(accessToken ?? '', activeConversationId ?? '');
-      if (!inFlightRef.current) {
-        setMessages(
-          data.messages
-            .filter((m) => m.role === 'user' || m.role === 'assistant')
-            .map(hydrateMessage),
-        );
-        setPendingApproval(data.pending_approval);
-      }
-      return data;
-    },
+    queryFn: () => fetchConversationDetail(accessToken ?? '', activeConversationId ?? ''),
     enabled: Boolean(accessToken && userId && activeConversationId && !isStreaming),
-    staleTime: 5_000,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
-  // Clear local state on sign-out or user switch.
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, [userId]);
+  const currentKey = activeConversationId ?? 'new';
+
+  const messages = useMemo<GenieChatItem[]>(() => {
+    if (liveOverlay && liveOverlay.conversationKey === currentKey) {
+      return liveOverlay.messages;
+    }
+    if (
+      activeConversationId &&
+      conversationQuery.data &&
+      conversationQuery.data.conversation.id === activeConversationId
+    ) {
+      return conversationQuery.data.messages
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map(hydrateMessage);
+    }
+    return [];
+  }, [liveOverlay, currentKey, activeConversationId, conversationQuery.data]);
+
+  const pendingApproval = useMemo<GenieApprovalPreview | null>(() => {
+    if (pendingApprovalOverride && pendingApprovalOverride.conversationKey === currentKey) {
+      return pendingApprovalOverride.preview;
+    }
+    if (
+      activeConversationId &&
+      conversationQuery.data &&
+      conversationQuery.data.conversation.id === activeConversationId
+    ) {
+      return conversationQuery.data.pending_approval;
+    }
+    return null;
+  }, [pendingApprovalOverride, currentKey, activeConversationId, conversationQuery.data]);
+
+  const updateMessages = useCallback(
+    (targetKey: string, updater: (prev: GenieChatItem[]) => GenieChatItem[]) => {
+      setLiveOverlay((prev) => {
+        const base =
+          prev && prev.conversationKey === targetKey
+            ? prev.messages
+            : targetKey !== 'new' &&
+                conversationQuery.data &&
+                conversationQuery.data.conversation.id === targetKey
+              ? conversationQuery.data.messages
+                  .filter((m) => m.role === 'user' || m.role === 'assistant')
+                  .map(hydrateMessage)
+              : [];
+        return { conversationKey: targetKey, messages: updater(base) };
+      });
+    },
+    [conversationQuery.data],
+  );
 
   const startNewChat = useCallback(() => {
+    sessionEpochRef.current += 1;
     abortRef.current?.abort();
+    abortRef.current = null;
     inFlightRef.current = false;
+    lastSubmissionRef.current = null;
+    setCreatedConversationId(undefined);
+    setLiveOverlay(null);
+    setPendingApprovalOverride(null);
     setIsStreaming(false);
-    setActiveConversationId(undefined);
-    setMessages([]);
-    setPendingApproval(null);
+    setProgressText(null);
     setLatestOrder(null);
     setError(null);
   }, []);
 
+  const selectConversation = useCallback(
+    (id: string) => {
+      if (id === activeConversationId) return;
+      sessionEpochRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      inFlightRef.current = false;
+      setCreatedConversationId(undefined);
+      setLiveOverlay(null);
+      setPendingApprovalOverride(null);
+      setIsStreaming(false);
+      setProgressText(null);
+      setLatestOrder(null);
+      setError(null);
+    },
+    [activeConversationId],
+  );
+
   const stopGeneration = useCallback(() => {
+    sessionEpochRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
     inFlightRef.current = false;
     setIsStreaming(false);
-    setMessages((prev) => prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)));
+    setProgressText(null);
+    setLiveOverlay((prev) =>
+      prev
+        ? {
+            ...prev,
+            messages: prev.messages.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+          }
+        : prev,
+    );
   }, []);
 
   const sendMessage = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, sendOpts?: { turnId?: string }): Promise<GenieSendResult | null> => {
       const trimmed = rawText.trim();
-      if (!trimmed || !accessToken || !userId || inFlightRef.current) return;
+      if (!trimmed || !accessToken || !userId || inFlightRef.current) return null;
 
+      const nowMs = Date.now();
+      if (
+        lastSubmissionRef.current &&
+        lastSubmissionRef.current.text === trimmed.toLowerCase() &&
+        nowMs - lastSubmissionRef.current.atMs < 1500
+      ) {
+        return null;
+      }
+      lastSubmissionRef.current = { text: trimmed.toLowerCase(), atMs: nowMs };
+
+      const turnEpoch = sessionEpochRef.current;
+      const turnId = sendOpts?.turnId ?? crypto.randomUUID();
+      let streamKey = activeConversationId ?? 'new';
       inFlightRef.current = true;
       setIsStreaming(true);
       setError(null);
@@ -131,28 +274,78 @@ export function useGenieChat(initialConversationId?: string) {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      setMessages((prev) => [
-        ...prev,
-        { id: userTempId, role: 'user', content: trimmed },
-        { id: assistantTempId, role: 'assistant', content: '', toolTrace: [], isStreaming: true },
-      ]);
+      const resultAccum: GenieSendResult = {
+        conversationId: activeConversationId,
+        assistantText: '',
+        recommendations: [],
+        orders: [],
+        pendingApproval: null,
+      };
+
+      const baseMessages = messages;
+      setLiveOverlay({
+        conversationKey: streamKey,
+        messages: [
+          ...baseMessages,
+          { id: userTempId, role: 'user', content: trimmed },
+          { id: assistantTempId, role: 'assistant', content: '', toolTrace: [], isStreaming: true },
+        ],
+      });
 
       try {
         await streamGenieChat({
           accessToken,
           message: trimmed,
-          turnId: crypto.randomUUID(),
+          turnId,
           ...(activeConversationId ? { conversationId: activeConversationId } : {}),
           signal: controller.signal,
           onEvent: (event) => {
+            if (sessionEpochRef.current !== turnEpoch) return;
+
             switch (event.type) {
-              case 'conversation':
-                setActiveConversationId(event.conversationId);
+              case 'conversation': {
+                const wasNew = !activeConversationId && streamKey === 'new';
+                resultAccum.conversationId = event.conversationId;
+                if (wasNew) {
+                  streamKey = event.conversationId;
+                  setCreatedConversationId(event.conversationId);
+                  setLiveOverlay((prev) =>
+                    prev ? { ...prev, conversationKey: event.conversationId } : prev,
+                  );
+                  onConversationCreatedRef.current?.(event.conversationId);
+                }
                 void queryClient.invalidateQueries({ queryKey: queryKeys.conversations(userId) });
+                break;
+              }
+
+              case 'progress':
+                setProgressText(event.message);
+                onTurnProgressRef.current?.(event.message);
+                break;
+
+              case 'provider_fallback':
+                updateMessages(streamKey, (prev) =>
+                  prev.map((m) =>
+                    m.id === assistantTempId
+                      ? {
+                          ...m,
+                          fallbackNotice: `Switched from ${event.from} to ${event.to} (${event.model})`,
+                        }
+                      : m,
+                  ),
+                );
+                break;
+
+              case 'order_list':
+                resultAccum.orders = event.orders;
+                updateMessages(streamKey, (prev) =>
+                  prev.map((m) => (m.id === assistantTempId ? { ...m, orders: event.orders } : m)),
+                );
                 break;
 
               case 'text_delta':
-                setMessages((prev) =>
+                resultAccum.assistantText += event.delta;
+                updateMessages(streamKey, (prev) =>
                   prev.map((m) =>
                     m.id === assistantTempId ? { ...m, content: m.content + event.delta } : m,
                   ),
@@ -160,7 +353,7 @@ export function useGenieChat(initialConversationId?: string) {
                 break;
 
               case 'tool_start':
-                setMessages((prev) =>
+                updateMessages(streamKey, (prev) =>
                   prev.map((m) =>
                     m.id === assistantTempId
                       ? {
@@ -182,7 +375,7 @@ export function useGenieChat(initialConversationId?: string) {
                 break;
 
               case 'tool_result':
-                setMessages((prev) =>
+                updateMessages(streamKey, (prev) =>
                   prev.map((m) =>
                     m.id === assistantTempId
                       ? {
@@ -205,7 +398,8 @@ export function useGenieChat(initialConversationId?: string) {
                 break;
 
               case 'recommendations':
-                setMessages((prev) =>
+                resultAccum.recommendations = event.items;
+                updateMessages(streamKey, (prev) =>
                   prev.map((m) =>
                     m.id === assistantTempId ? { ...m, recommendations: event.items } : m,
                   ),
@@ -213,28 +407,31 @@ export function useGenieChat(initialConversationId?: string) {
                 break;
 
               case 'cart_updated':
-                // Synchronize directly with TanStack Query cart cache (single source of truth).
                 queryClient.setQueryData(queryKeys.cart(userId), event.cart);
-                setPendingApproval(null);
+                setPendingApprovalOverride({ conversationKey: streamKey, preview: null });
+                resultAccum.pendingApproval = null;
                 break;
 
               case 'approval_required':
-                setPendingApproval(event.preview);
+                setPendingApprovalOverride({ conversationKey: streamKey, preview: event.preview });
+                resultAccum.pendingApproval = event.preview;
                 break;
 
               case 'order_result':
                 setLatestOrder(event.order);
-                setPendingApproval(null);
+                setPendingApprovalOverride({ conversationKey: streamKey, preview: null });
+                resultAccum.pendingApproval = null;
                 void queryClient.invalidateQueries({ queryKey: queryKeys.cart(userId) });
                 void queryClient.invalidateQueries({ queryKey: queryKeys.orders(userId) });
                 break;
 
               case 'error':
+                resultAccum.error = { code: event.code, message: event.message };
                 setError({ code: event.code, message: event.message });
                 break;
 
               case 'done':
-                setMessages((prev) =>
+                updateMessages(streamKey, (prev) =>
                   prev.map((m) =>
                     m.id === assistantTempId
                       ? { ...m, id: event.messageId, isStreaming: false, metrics: event.metrics }
@@ -242,34 +439,50 @@ export function useGenieChat(initialConversationId?: string) {
                   ),
                 );
                 void queryClient.invalidateQueries({ queryKey: queryKeys.conversations(userId) });
+                void queryClient.invalidateQueries({
+                  queryKey: queryKeys.conversation(userId, event.conversationId),
+                });
                 break;
             }
           },
         });
+        return sessionEpochRef.current === turnEpoch ? resultAccum : null;
       } catch (err) {
-        if ((err as { name?: string })?.name === 'AbortError') return;
+        if ((err as { name?: string })?.name === 'AbortError') return null;
+        if (sessionEpochRef.current !== turnEpoch) return null;
         const code =
           typeof err === 'object' && err !== null && 'code' in err
             ? String((err as { code?: unknown }).code)
             : undefined;
         const message = err instanceof Error ? err.message : 'Failed to send message.';
+        resultAccum.error = { ...(code ? { code } : {}), message };
         setError({ ...(code ? { code } : {}), message });
-        setMessages((prev) =>
+        updateMessages(streamKey, (prev) =>
           prev.filter((m) => m.id !== assistantTempId || m.content.trim().length > 0),
         );
+        return resultAccum;
       } finally {
-        inFlightRef.current = false;
-        abortRef.current = null;
-        setIsStreaming(false);
-        setMessages((prev) => prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)));
+        if (sessionEpochRef.current === turnEpoch) {
+          inFlightRef.current = false;
+          abortRef.current = null;
+          setIsStreaming(false);
+          setProgressText(null);
+          updateMessages(streamKey, (prev) =>
+            prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+          );
+        }
       }
     },
-    [accessToken, userId, activeConversationId, queryClient],
+    [accessToken, userId, activeConversationId, messages, queryClient, updateMessages],
   );
 
   const submitApproval = useCallback(
-    async (confirmationId: string, action: ApprovalAction) => {
-      if (!accessToken || !userId || !activeConversationId || isApproving) return;
+    async (
+      confirmationId: string,
+      action: ApprovalAction,
+    ): Promise<{ order?: OrderDto; error?: string }> => {
+      if (!accessToken || !userId || !activeConversationId || isApproving) return {};
+      const key = activeConversationId;
       setIsApproving(true);
       setError(null);
       try {
@@ -279,8 +492,8 @@ export function useGenieChat(initialConversationId?: string) {
         });
 
         if (action === 'decline_order') {
-          setPendingApproval(null);
-          setMessages((prev) => [
+          setPendingApprovalOverride({ conversationKey: key, preview: null });
+          updateMessages(key, (prev) => [
             ...prev,
             {
               id: `sys-${crypto.randomUUID()}`,
@@ -288,17 +501,29 @@ export function useGenieChat(initialConversationId?: string) {
               content: 'Okay, I cancelled that order preview. Your items are still in your cart.',
             },
           ]);
-        } else if (action === 'approve_high_value' && res.high_value_approved) {
-          setPendingApproval((prev) =>
-            prev
-              ? { ...prev, high_value_approved: true, state: 'AWAITING_APPROVAL', warnings: [] }
+          return {};
+        }
+        if (action === 'approve_high_value' && res.high_value_approved) {
+          setPendingApprovalOverride((prev) =>
+            prev?.preview
+              ? {
+                  conversationKey: key,
+                  preview: {
+                    ...prev.preview,
+                    high_value_approved: true,
+                    state: 'AWAITING_APPROVAL',
+                    warnings: [],
+                  },
+                }
               : null,
           );
-        } else if (action === 'confirm_order' && res.order) {
+          return {};
+        }
+        if (action === 'confirm_order' && res.order) {
           const placedOrder = res.order;
-          setPendingApproval(null);
+          setPendingApprovalOverride({ conversationKey: key, preview: null });
           setLatestOrder(placedOrder);
-          setMessages((prev) => [
+          updateMessages(key, (prev) => [
             ...prev,
             {
               id: `ord-${placedOrder.id}`,
@@ -309,21 +534,28 @@ export function useGenieChat(initialConversationId?: string) {
           ]);
           void queryClient.invalidateQueries({ queryKey: queryKeys.cart(userId) });
           void queryClient.invalidateQueries({ queryKey: queryKeys.orders(userId) });
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.conversation(userId, activeConversationId),
+          });
+          return { order: placedOrder };
         }
+        return {};
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Approval action failed.';
         setError({ message });
+        return { error: message };
       } finally {
         setIsApproving(false);
       }
     },
-    [accessToken, userId, activeConversationId, isApproving, queryClient],
+    [accessToken, userId, activeConversationId, isApproving, queryClient, updateMessages],
   );
 
   const deleteConversation = useCallback(
     async (conversationId: string) => {
       if (!accessToken || !userId) return;
       await deleteConversationApi(accessToken, conversationId);
+      queryClient.removeQueries({ queryKey: queryKeys.conversation(userId, conversationId) });
       if (activeConversationId === conversationId) {
         startNewChat();
       }
@@ -335,18 +567,20 @@ export function useGenieChat(initialConversationId?: string) {
   return {
     conversations: conversationsQuery.data?.conversations ?? [],
     isLoadingConversations: conversationsQuery.isPending,
+    isLoadingMessages:
+      Boolean(activeConversationId) &&
+      conversationQuery.isLoading &&
+      !(liveOverlay && liveOverlay.conversationKey === currentKey),
     activeConversationId,
     messages,
     pendingApproval,
     latestOrder,
     isStreaming,
+    progressText,
     isApproving,
     error,
     clearError: () => setError(null),
-    selectConversation: (id: string) => {
-      setError(null);
-      setActiveConversationId(id);
-    },
+    selectConversation,
     startNewChat,
     sendMessage,
     stopGeneration,

@@ -178,3 +178,39 @@ This document records actual AI assistance used during development.
 - Original external India AI Open Round 2 specification PDF remains unavailable in the repository.
 - Live SSE order-tracking stream is deferred (reliable polling / restart-safe status evaluation remains active).
 - Full 25+ intent evaluation suite (`data/intents.json`) is deferred to the evaluation phase.
+
+## Phase 6.1 — Agent Intelligence, Context Awareness, Provider Failover & Performance (2026-12-26)
+
+### Task Performed
+
+- Installed pinned packages: `@ai-sdk/groq@4.0.102` (`@twiggy/server`) and `react-markdown@10.1.0` (`@twiggy/web`).
+- Added deterministic order awareness (`list_orders` orchestration helper + `RECENT_ORDERS` snapshot + zero-token fast path for unambiguous tracking queries in `agent.ts`).
+- Upgraded `orderLifecycle.ts` (`demo` vs `normal` mode, `ORDER_SIM_TIME_MULTIPLIER`, `computeRemainingEtaMinutes`) and added authenticated SSE endpoint `GET /api/orders/:id/events` with visual 5-step timeline & polling fallback in `OrderDetailPage.tsx`.
+- Added `Asia/Kolkata` meal-context classification (`mealContext.ts`) using an injectable clock and upgraded `discovery.ts` + `discover_dishes` with parallel top-4 restaurant menu retrieval, round-robin restaurant diversity, and accurate `is_highest_rated`/`is_fastest`/`is_cheapest`/`meal_match` flags.
+- Implemented optional Groq fallback provider + per-provider cooldown circuit breaker (`providers.ts`) with strict failover guard blocking replay after any state mutation or streamed chunk.
+- Compacted system prompt and MCP tool results (`compactMcpResultForModel`) to reduce input token overhead and latency.
+- Upgraded `MessageList.tsx` with `react-markdown` (`skipHtml`, custom Tailwind element map), progress/fallback indicators, and order cards; made empty desktop cart panel collapsible in `GeniePage.tsx`.
+- Added Phase 6.1 unit and integration tests (`apps/server/tests/unit/genie-phase61.test.ts`, `apps/server/tests/integration/genie-phase61.test.ts`) and updated docs.
+
+### Known Limitations
+
+- Live Groq execution was **not** run because `GROQ_API_KEY` and `GROQ_MODEL` are not configured in `apps/server/.env`; failover is verified deterministically via `MockLanguageModelV4`.
+- GitHub Actions runs (`database.yml`, `docker.yml`) still require remote push/trigger because local Docker is unavailable.
+
+## Phase 7 — Genie Live Voice Mode, Conversation Restoration & Core Fixes (2026-12-26)
+
+### Task Performed
+
+- Diagnosed and fixed 3 compounding conversation-restoration defects in `useGenieChat.ts` and `GeniePage.tsx`: (1) TanStack Query cache hits skipped `queryFn` hydration side effects, (2) creating a first conversation at `/genie` never synced the URL to `/genie/:conversationId`, and (3) added `sessionEpochRef` guards, `done`-time detail cache invalidation, and `key={userId}` to prevent remounting mid-stream or accepting late SSE events from old chats.
+- Implemented P0 deterministic absolute quantity semantics (`resolveQuantityEditIntent`: `"make it two"` → `SET 2`, `"add two more"` → `INCREMENT +2`, `"remove one"` → `DECREMENT -1`, ambiguous multi-item cart asks clarification) and backend `turn_id` + frontend rapid-submit deduplication.
+- Expanded `classifyToolScope` to route explicit dish requests (`"I want dosa."`, `"Get me a biryani"`, `"I feel like eating noodles."`) to consolidated `discovery` scope.
+- Added same-restaurant multi-category combined-meal budget discovery (`findSameRestaurantCombos` in `discovery.ts`, `required_categories` in `toolAdapter.ts`) and cross-turn constraint persistence (`extractActiveConstraints` in `conversationState.ts`).
+- Built browser-native Web Speech API voice stack (`speech.d.ts`, `voiceFormat.ts`, `useSpeechRecognition.ts`, `useSpeechSynthesis.ts`, `useVoiceSession.ts`, `VoiceOrb.tsx`, `VoiceControls.tsx`, `VoiceTranscript.tsx`, `VoiceMode.tsx`) plus optional composer dictation and prominent **Genie Live** button — zero new paid dependencies or audio backend.
+- Added deterministic tests (`apps/web/tests/voice.test.ts`, `apps/server/tests/unit/genie-phase7.test.ts`, `apps/server/tests/integration/genie-phase7.test.ts`), created `docs/VOICE_SETUP.md`, and updated docs.
+
+### Known Limitations
+
+- Automated voice tests mock Web Speech APIs; real microphone/speaker hardware testing requires manual verification in Chrome/Edge (checklist in `docs/VOICE_SETUP.md`).
+- Browser speech recognition may transmit audio to the browser vendor's remote service; Hinglish code-switching accuracy depends on browser engine support.
+- High-value orders (`> ₹2,000`) intentionally retain visual Step 1 approval on screen.
+- GitHub Actions runs (`database.yml`, `docker.yml`) remain pending remote push/trigger.

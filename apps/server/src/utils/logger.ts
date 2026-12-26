@@ -23,6 +23,7 @@ export function createLogger(env: Pick<EnvConfig, 'LOG_LEVEL' | 'NODE_ENV'>): Lo
         '*.secretKey',
         '*.SUPABASE_SECRET_KEY',
         '*.GEMINI_API_KEY',
+        '*.GROQ_API_KEY',
       ],
       censor: '[REDACTED]',
     },

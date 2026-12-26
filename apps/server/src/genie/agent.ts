@@ -1,44 +1,122 @@
+import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { GenieStreamEvent, GenieTurnMetrics } from '@twiggy/shared';
+import {
+  MAX_ITEM_QUANTITY,
+  type GenieStreamEvent,
+  type GenieTurnMetrics,
+  type OrderDto,
+} from '@twiggy/shared';
 import { stepCountIs, streamText, type LanguageModel } from 'ai';
 import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
-import { getCart } from '../services/cart.service.js';
+import { getCart, removeCartItem, updateCartItemQty } from '../services/cart.service.js';
 import {
   appendConversationMessage,
   getOrCreateConversation,
   getOwnedConversation,
 } from '../services/conversation.service.js';
+import { listOrders } from '../services/order.service.js';
+import { computeRemainingEtaMinutes, isActiveOrderStatus } from '../simulator/orderLifecycle.js';
 import { loadActivePendingApproval } from './approvalController.js';
 import {
   buildBoundedModelHistory,
+  extractActiveConstraints,
   extractLastRecommendations,
   extractLatestConfirmationId,
+  formatActiveConstraintsSummary,
   formatRecommendationsSummary,
+  isDuplicateTurnId,
+  parseSpokenNumber,
 } from './conversationState.js';
-import { classifyAiProviderError } from './errors.js';
+import { classifyAiProviderError, extractRetryAfterMs } from './errors.js';
+import { resolveMealContext } from './mealContext.js';
 import { createGenieMcpSession, type GenieMcpSession } from './mcpClient.js';
-import { createGeminiModel, estimateModelCostUsd } from './model.js';
+import { estimateModelCostUsd } from './model.js';
+import {
+  isFailoverEligibleErrorCode,
+  markProviderCooldown,
+  resolveOrderedAiProviders,
+  type AiProviderId,
+  type ResolvedAiProvider,
+} from './providers.js';
 import { buildGenieSystemPrompt } from './systemPrompt.js';
-import { buildGenieTools, type ToolAdapterResultState } from './toolAdapter.js';
+import {
+  buildGenieTools,
+  type GenieToolScope,
+  type ToolAdapterResultState,
+} from './toolAdapter.js';
 
 export interface RunGenieTurnOptions {
   env: EnvConfig;
   adminClient: SupabaseClient;
   userId: string;
   conversationId?: string;
+  turnId?: string;
   userMessage: string;
   logger: Logger;
   emit: (event: GenieStreamEvent) => void;
   abortSignal?: AbortSignal;
-  /** Optional dependency injections for deterministic CI tests (no paid API key required). */
+  /** Optional dependency injections for deterministic CI tests & controlled benchmarks. */
   modelOverride?: LanguageModel;
   modelNameOverride?: string;
+  providersOverride?: ResolvedAiProvider[];
+  preferredProvider?: AiProviderId;
   mcpEndpointUrl?: string;
   createMcpSession?: () => Promise<GenieMcpSession>;
   now?: () => Date;
+}
+
+export interface QuantityEditIntent {
+  mode: 'set' | 'increment' | 'decrement';
+  value: number;
+  explicitDishId?: string;
+}
+
+/**
+ * Deterministically distinguishes absolute quantity edits ("make it two",
+ * "change quantity to 2", "actually just one") from relative deltas
+ * ("add two more", "remove one"). Prevents small LLMs from calling add_to_cart
+ * instead of update_cart_item and corrupting cart quantities.
+ */
+export function resolveQuantityEditIntent(message: string): QuantityEditIntent | null {
+  const m = message.trim().toLowerCase();
+  const dishMatch = /\b(D\d{4,})\b/i.exec(message);
+  const explicitDishId = dishMatch?.[1]?.toUpperCase();
+
+  const incMatch = /\badd\s+(\d+|one|ek|two|do|three|teen|four|five)\s+more\b/.exec(m);
+  if (incMatch?.[1]) {
+    const val = parseSpokenNumber(incMatch[1]);
+    if (val !== null && val >= 1) {
+      return { mode: 'increment', value: val, ...(explicitDishId ? { explicitDishId } : {}) };
+    }
+  }
+
+  const decMatch =
+    /\b(?:remove|take off|minus)\s+(\d+|one|ek|two|do|three|teen)\b|\b(\d+|one|ek|two|do)\s+less\b/.exec(
+      m,
+    );
+  const decTok = decMatch?.[1] ?? decMatch?.[2];
+  if (decTok && !/\bthis item\b|\bthat item\b/.test(m)) {
+    const val = parseSpokenNumber(decTok);
+    if (val !== null && val >= 1) {
+      return { mode: 'decrement', value: val, ...(explicitDishId ? { explicitDishId } : {}) };
+    }
+  }
+
+  const setMatch =
+    /^(?:actually,?\s*|no,?\s*|please\s*)?(?:make\s+(?:it|the\s+quantity|quantity|d\d{4,}\s+quantity)|(?:change|set|update)\s+(?:the\s+|d\d{4,}\s+)?(?:quantity|qty)\s+(?:back\s+)?to|just)\s+(\d+|one|ek|two|do|three|teen|four|char|five|paanch)(?:\s+in\s+my\s+cart|\s+please)?[.!]*$/i.exec(
+      m,
+    );
+  if (setMatch?.[1]) {
+    const val = parseSpokenNumber(setMatch[1]);
+    if (val !== null && val >= 1 && val <= MAX_ITEM_QUANTITY) {
+      return { mode: 'set', value: val, ...(explicitDishId ? { explicitDishId } : {}) };
+    }
+  }
+
+  return null;
 }
 
 function extractTokenCount(raw: unknown): number | null {
@@ -50,24 +128,84 @@ function extractTokenCount(raw: unknown): number | null {
   return null;
 }
 
-/**
- * Executes a single authenticated Genie conversation turn:
- * 1. Resolves model (fails cleanly with AI_NOT_CONFIGURED if key/model missing).
- * 2. Loads/creates owned conversation & authoritative profile/cart/pending approval.
- * 3. Persists the user message.
- * 4. Opens an ephemeral, user-scoped MCP session against Twiggy's real /mcp endpoint.
- * 5. Discovers tools via MCP, strips unrestricted place_order, and runs bounded streamText loop.
- * 6. Streams incremental text, tool traces, recommendations, cart updates, and approval cards.
- * 7. Persists assistant reply + sanitized metadata and revokes ephemeral MCP token in finally.
- */
+function isSimpleOrderTrackingQuery(message: string): boolean {
+  const m = message.trim().toLowerCase();
+  return /^(where is my order|track my order|track order|order status|status of my order|check my order|is my order delivered|has my food been delivered|how long until it arrives|what is my eta|what is my estimated delivery time|eta of my order|mera order kahan hai|order kahan hai|show my orders|list my orders|my order history|recent orders|show my recent orders)\??[.!]*$/.test(
+    m,
+  );
+}
+
+function isSimpleViewCartQuery(message: string): boolean {
+  const m = message.trim().toLowerCase();
+  return /^(show my cart|view cart|view my cart|my cart|check my cart|check my current cart|what is in my cart|what's in my cart|what is my cart total|cart total|mera cart dikhao)\??[.!]*$/.test(
+    m,
+  );
+}
+
+export function isNegatedCancelRequest(message: string): boolean {
+  const m = message.trim().toLowerCase();
+  return /\b(don't|dont|do not|never|no|not|mat|nahi|stop)\b[\s\w]{0,20}\bcancel\b|\bcancel\s+(mat|nahi|no)\b/.test(
+    m,
+  );
+}
+
+export function classifyToolScope(message: string): GenieToolScope {
+  const m = message.trim().toLowerCase();
+  const mentionsOrder =
+    /\b(order|orders|track|cancel|delivered|reorder|previous|yesterday|last meal|history|eta)\b/.test(
+      m,
+    );
+  const mentionsCartMutation =
+    /\b(add|cart|make it|quantity|update|remove|delete|clear|preview|checkout|place|buy|isko)\b/.test(
+      m,
+    );
+  const looksLikeSearch =
+    /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|eat|hungry|under|below|i want|feel like|craving|chahiye|karo)\b/.test(
+      m,
+    ) || /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
+
+  // Explicit "Get me Masala Dosa from R001 and prepare a preview" stays full scope.
+  if (looksLikeSearch && !mentionsOrder && !mentionsCartMutation) {
+    return 'discovery';
+  }
+  if (mentionsOrder && !looksLikeSearch && !mentionsCartMutation) {
+    return 'order';
+  }
+  return 'full';
+}
+
+function formatRecentOrdersSummary(orders: ReadonlyArray<OrderDto>): string {
+  if (orders.length === 0) return 'none';
+  return orders
+    .slice(0, 5)
+    .map(
+      (o) =>
+        `order_id=${o.id}, status=${o.status}, restaurant=${o.restaurant_name ?? o.restaurant_id}, total=₹${o.total_inr}, cancellable=${o.status === 'PLACED' || o.status === 'ACCEPTED'}`,
+    )
+    .join('; ');
+}
+
 export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> {
   const { env, adminClient, userId, userMessage, logger, emit } = options;
   const nowFn = options.now ?? (() => new Date());
   const turnStart = performance.now();
+  const lifecycleOpts = {
+    mode: env.ORDER_SIM_MODE,
+    timeMultiplier: env.ORDER_SIM_TIME_MULTIPLIER,
+  };
 
-  const { model, modelName } = options.modelOverride
-    ? { model: options.modelOverride, modelName: options.modelNameOverride ?? 'mock-model' }
-    : createGeminiModel(env);
+  // Resolve candidate providers early so missing AI config returns 503 before streaming.
+  const providers: ResolvedAiProvider[] = options.providersOverride
+    ? options.providersOverride
+    : options.modelOverride
+      ? [
+          {
+            provider: options.preferredProvider ?? 'gemini',
+            model: options.modelOverride,
+            modelName: options.modelNameOverride ?? 'mock-model',
+          },
+        ]
+      : resolveOrderedAiProviders(env, nowFn().getTime(), options.preferredProvider);
 
   // Resolve/create conversation owned by authenticated user.
   const conversation = await getOrCreateConversation(
@@ -78,15 +216,384 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
   );
   emit({ type: 'conversation', conversationId: conversation.id, title: conversation.title });
 
-  // Load bounded history, authoritative profile, and live cart in parallel.
-  const [detail, profile, activeCart] = await Promise.all([
+  // Load conversation history early if turnId is provided for strict backend deduplication.
+  const userMeta = options.turnId ? { turn_id: options.turnId } : {};
+
+  // Deterministic safety guard for negated cancellation ("don't cancel my order", "cancel mat").
+  if (isNegatedCancelRequest(userMessage)) {
+    emit({ type: 'progress', message: 'Confirming no cancellation requested…' });
+    await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'user', content: userMessage, metadata: userMeta },
+      nowFn(),
+    );
+    const replyText = 'Understood — I have **not** cancelled any order. Everything remains as is.';
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: 0,
+      tool_call_count: 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-safety-guard',
+      pricing_note: 'Deterministic negated-cancel safety guard (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Deterministic P0 quantity semantics fast path ("make it two", "add two more", "remove one").
+  const qtyIntent = resolveQuantityEditIntent(userMessage);
+  if (qtyIntent) {
+    emit({ type: 'progress', message: 'Updating item quantity…' });
+    const callId = randomUUID();
+    const t0 = performance.now();
+    const [, cartBefore] = await Promise.all([
+      appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'user', content: userMessage, metadata: userMeta },
+        nowFn(),
+      ),
+      getCart(adminClient, userId, nowFn()),
+    ]);
+
+    let replyText: string;
+    let toolOk = true;
+    let usedTool: string;
+
+    if (cartBefore.items.length === 0) {
+      toolOk = false;
+      replyText = 'Your cart is currently empty, so there is no item quantity to update.';
+    } else {
+      const target = qtyIntent.explicitDishId
+        ? cartBefore.items.find((i) => i.dish_id === qtyIntent.explicitDishId)
+        : cartBefore.items.length === 1
+          ? cartBefore.items[0]
+          : undefined;
+
+      if (!target) {
+        toolOk = false;
+        const names = cartBefore.items.map((i) => `${i.name} (${i.dish_id})`).join(', ');
+        replyText = `You have multiple items in your cart (${names}). Which one should I update?`;
+      } else {
+        const nextQty =
+          qtyIntent.mode === 'set'
+            ? qtyIntent.value
+            : qtyIntent.mode === 'increment'
+              ? target.quantity + qtyIntent.value
+              : target.quantity - qtyIntent.value;
+
+        usedTool = nextQty <= 0 ? 'remove_from_cart' : 'update_cart_item';
+        emit({
+          type: 'tool_start',
+          callId,
+          toolName: usedTool,
+          label: nextQty <= 0 ? 'Removing item from cart' : 'Updating item quantity',
+          args: { dish_id: target.dish_id, ...(nextQty > 0 ? { quantity: nextQty } : {}) },
+        });
+
+        try {
+          const updatedCart =
+            nextQty <= 0
+              ? await removeCartItem(adminClient, userId, target.dish_id, nowFn())
+              : await updateCartItemQty(
+                  adminClient,
+                  userId,
+                  target.dish_id,
+                  { quantity: Math.min(MAX_ITEM_QUANTITY, nextQty) },
+                  nowFn(),
+                );
+          emit({ type: 'cart_updated', cart: updatedCart });
+          const dur = Math.round((performance.now() - t0) * 100) / 100;
+          emit({
+            type: 'tool_result',
+            callId,
+            toolName: usedTool,
+            label: nextQty <= 0 ? 'Removing item from cart' : 'Updating item quantity',
+            ok: true,
+            durationMs: dur,
+            summary: `Cart updated (${updatedCart.item_count} item(s), ₹${updatedCart.total_inr}).`,
+          });
+          replyText =
+            nextQty <= 0
+              ? `Removed **${target.name}** from your cart.`
+              : `Updated **${target.name}** quantity to **${nextQty}**. Your cart total is **₹${updatedCart.total_inr}**.`;
+        } catch (err) {
+          toolOk = false;
+          const msg = err instanceof Error ? err.message : 'Could not update cart item.';
+          const dur = Math.round((performance.now() - t0) * 100) / 100;
+          emit({
+            type: 'tool_result',
+            callId,
+            toolName: usedTool,
+            label: 'Updating item quantity',
+            ok: false,
+            durationMs: dur,
+            summary: msg,
+          });
+          replyText = msg;
+        }
+      }
+    }
+
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: toolOk ? Math.round((performance.now() - t0) * 100) / 100 : 0,
+      tool_call_count: toolOk ? 1 : 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-quantity-updater',
+      pricing_note: 'Deterministic quantity update fast path (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Deterministic fast path for unambiguous cart view / total queries (0 LLM tokens).
+  if (isSimpleViewCartQuery(userMessage)) {
+    emit({ type: 'progress', message: 'Checking your cart…' });
+    const callId = randomUUID();
+    const t0 = performance.now();
+    emit({
+      type: 'tool_start',
+      callId,
+      toolName: 'view_cart',
+      label: 'Checking your cart',
+      args: {},
+    });
+
+    const [, cart] = await Promise.all([
+      appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'user', content: userMessage, metadata: userMeta },
+        nowFn(),
+      ),
+      getCart(adminClient, userId, nowFn()),
+    ]);
+    const toolDur = Math.round((performance.now() - t0) * 100) / 100;
+    emit({ type: 'cart_updated', cart });
+    emit({
+      type: 'tool_result',
+      callId,
+      toolName: 'view_cart',
+      label: 'Checking your cart',
+      ok: true,
+      durationMs: toolDur,
+      summary:
+        cart.items.length === 0
+          ? 'Your cart is currently empty.'
+          : `${cart.item_count} item(s), ₹${cart.total_inr}.`,
+    });
+
+    const replyText =
+      cart.items.length === 0
+        ? 'Your cart is currently empty. Ask me to suggest dishes whenever you are ready!'
+        : `Your cart from **${cart.restaurant?.name ?? 'your restaurant'}** has **${cart.item_count}** item(s) totaling **₹${cart.total_inr}** (est. ~${cart.estimated_delivery_minutes ?? 30} min ETA).`;
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: toolDur,
+      tool_call_count: 1,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-cart-viewer',
+      pricing_note: 'Deterministic DB fast path (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Deterministic fast path for unambiguous order-tracking/history queries (0 LLM tokens).
+  if (isSimpleOrderTrackingQuery(userMessage)) {
+    emit({ type: 'progress', message: 'Checking your order status…' });
+    const callId = randomUUID();
+    const t0 = performance.now();
+    emit({
+      type: 'tool_start',
+      callId,
+      toolName: 'list_orders',
+      label: 'Checking your orders',
+      args: {},
+    });
+
+    const [, recentOrders] = await Promise.all([
+      appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'user', content: userMessage, metadata: userMeta },
+        nowFn(),
+      ),
+      listOrders(adminClient, userId, nowFn(), lifecycleOpts),
+    ]);
+    const latestOrders = recentOrders.slice(0, 5);
+    const activeOrders = latestOrders.filter((o) => isActiveOrderStatus(o.status));
+    const toolDur = Math.round((performance.now() - t0) * 100) / 100;
+
+    emit({
+      type: 'tool_result',
+      callId,
+      toolName: 'list_orders',
+      label: 'Checking your orders',
+      ok: true,
+      durationMs: toolDur,
+      summary: `Found ${latestOrders.length} order(s).`,
+    });
+
+    if (latestOrders.length > 0) {
+      emit({ type: 'order_list', orders: latestOrders });
+    }
+
+    let replyText: string;
+    if (latestOrders.length === 0) {
+      replyText = "You haven't placed any orders yet.";
+    } else if (activeOrders.length > 0) {
+      const top = activeOrders[0]!;
+      const rem = computeRemainingEtaMinutes(
+        top.status,
+        top.created_at,
+        top.estimated_delivery_minutes,
+        nowFn(),
+        { ...lifecycleOpts, estimatedDeliveryMinutes: top.estimated_delivery_minutes },
+      );
+      replyText = `Your latest active order from **${top.restaurant_name ?? top.restaurant_id}** (₹${top.total_inr}) is currently **${top.status}** (est. ~${rem} min remaining, simulated lifecycle).`;
+    } else {
+      const top = latestOrders[0]!;
+      replyText = `You have no active orders right now. Your most recent order from **${top.restaurant_name ?? top.restaurant_id}** (₹${top.total_inr}) is **${top.status}**.`;
+    }
+
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: toolDur,
+      tool_call_count: 1,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-order-tracker',
+      pricing_note: 'Deterministic DB fast path (zero LLM tokens used).',
+    };
+
+    const savedAssistant = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      {
+        role: 'assistant',
+        content: replyText,
+        metadata: { order_ids: latestOrders.map((o) => o.id), metrics },
+      },
+      nowFn(),
+    );
+
+    emit({
+      type: 'done',
+      conversationId: conversation.id,
+      messageId: savedAssistant.id,
+      metrics,
+    });
+    return;
+  }
+
+  // Hybrid LLM path: classify compact tool scope & skip unnecessary recentOrders read on pure discovery.
+  const toolScope = classifyToolScope(userMessage);
+  emit({
+    type: 'progress',
+    message:
+      toolScope === 'discovery'
+        ? 'Checking your saved preferences and searching restaurants…'
+        : 'Checking your profile, cart, and recent orders…',
+  });
+
+  const ctxStart = performance.now();
+  const shouldLoadOrders = toolScope !== 'discovery';
+  const [detail, profile, activeCart, recentOrders] = await Promise.all([
     getOwnedConversation(adminClient, userId, conversation.id),
     findProfileByUserId(adminClient, userId),
     getCart(adminClient, userId, nowFn()),
+    shouldLoadOrders
+      ? listOrders(adminClient, userId, nowFn(), lifecycleOpts)
+      : Promise.resolve([]),
   ]);
+
+  // Strict backend deduplication: never reprocess an identical client turn_id.
+  if (isDuplicateTurnId(detail.messages, options.turnId)) {
+    emit({
+      type: 'error',
+      code: 'DUPLICATE_TURN',
+      message: 'This message was already submitted and is not being duplicated.',
+      recoverable: false,
+    });
+    return;
+  }
+
+  // Persist incoming user message without blocking pendingApproval check.
+  const persistUserPromise = appendConversationMessage(
+    adminClient,
+    userId,
+    conversation.id,
+    { role: 'user', content: userMessage, metadata: userMeta },
+    nowFn(),
+  );
 
   const lastRecommendations = extractLastRecommendations(detail.messages);
   const latestConfId = extractLatestConfirmationId(detail.messages);
+  const activeConstraints = extractActiveConstraints(detail.messages, userMessage);
   const pendingApproval = await loadActivePendingApproval(
     adminClient,
     userId,
@@ -95,30 +602,30 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     env.HIGH_VALUE_ORDER_THRESHOLD,
     nowFn(),
   );
+  await persistUserPromise;
+  const contextDurationMs = Math.round((performance.now() - ctxStart) * 100) / 100;
 
-  // Persist incoming user message.
-  await appendConversationMessage(
-    adminClient,
-    userId,
-    conversation.id,
-    { role: 'user', content: userMessage },
-    nowFn(),
-  );
+  const mealContext = resolveMealContext(nowFn());
 
   const activeCartSummary =
     activeCart.items.length === 0
       ? 'empty'
-      : `${activeCart.restaurant?.name ?? 'Unknown'} (${activeCart.items.map((i) => `${i.name} [${i.dish_id}] x${i.quantity}`).join(', ')}), total=₹${activeCart.total_inr}, ETA=${activeCart.estimated_delivery_minutes ?? 'unknown'}m`;
+      : `${activeCart.restaurant?.name ?? 'Unknown'} (${activeCart.items.map((i) => `${i.name} [${i.dish_id}] x${i.quantity}`).join(', ')}), total=₹${activeCart.total_inr}`;
 
   const pendingApprovalSummary = pendingApproval
-    ? `confirmation_id=${pendingApproval.confirmation_id}, state=${pendingApproval.state}, total=₹${pendingApproval.total_inr}, expires_at=${pendingApproval.expires_at}`
+    ? `confirmation_id=${pendingApproval.confirmation_id}, state=${pendingApproval.state}, total=₹${pendingApproval.total_inr}`
     : 'none';
 
   const systemPrompt = buildGenieSystemPrompt({
     profile,
     activeCartSummary,
+    recentOrdersSummary: shouldLoadOrders
+      ? formatRecentOrdersSummary(recentOrders)
+      : 'check list_orders if needed',
     lastRecommendationsSummary: formatRecommendationsSummary(lastRecommendations),
     pendingApprovalSummary,
+    activeConstraintsSummary: formatActiveConstraintsSummary(activeConstraints),
+    mealContext,
   });
 
   const modelMessages = [
@@ -130,24 +637,22 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     recommendations: [],
     lastCart: null,
     pendingApproval: null,
+    ordersSeen: [],
     toolTrace: [],
     toolCallCount: 0,
     totalToolDurationMs: 0,
+    hasMutatedState: false,
   };
 
+  let mcpSession: GenieMcpSession | null = null;
   const timeoutController = new AbortController();
   const timeoutHandle = setTimeout(() => timeoutController.abort(), env.GENIE_REQUEST_TIMEOUT_MS);
   const combinedSignal = options.abortSignal
     ? AbortSignal.any([options.abortSignal, timeoutController.signal])
     : timeoutController.signal;
 
-  let mcpSession: GenieMcpSession | null = null;
-  let capturedProviderError: unknown = null;
-  let assistantText = '';
-  let ttftMs: number | null = null;
-  const modelStart = performance.now();
-
   try {
+    const mcpStart = performance.now();
     mcpSession = options.createMcpSession
       ? await options.createMcpSession()
       : await createGenieMcpSession({
@@ -157,42 +662,148 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
           ...(options.mcpEndpointUrl ? { mcpEndpointUrl: options.mcpEndpointUrl } : {}),
           now: nowFn(),
         });
+    const mcpInitDurationMs = Math.round((performance.now() - mcpStart) * 100) / 100;
 
     const tools = await buildGenieTools({
       mcpSession,
       adminClient,
       userId,
       conversationId: conversation.id,
+      mealContext,
       emit,
       state: toolState,
       now: nowFn,
+      profile,
+      toolScope,
+      lifecycleOptions: lifecycleOpts,
     });
 
-    const result = streamText({
-      model,
-      system: systemPrompt,
-      messages: modelMessages,
-      tools,
-      maxOutputTokens: env.GENIE_MAX_OUTPUT_TOKENS,
-      stopWhen: stepCountIs(env.GENIE_MAX_STEPS),
-      abortSignal: combinedSignal,
-      onError: ({ error }) => {
-        capturedProviderError = error;
-      },
-    });
+    let succeeded = false;
+    let assistantText = '';
+    let ttftMs: number | null = null;
+    let stepCount = 0;
+    let inputTokens: number | null = null;
+    let outputTokens: number | null = null;
+    let usedProvider: ResolvedAiProvider = providers[0]!;
+    let fallbackUsed = false;
+    let lastError: unknown = null;
+    const modelStart = performance.now();
 
-    for await (const delta of result.textStream) {
-      if (ttftMs === null) {
-        ttftMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    for (let i = 0; i < providers.length; i += 1) {
+      const candidate = providers[i]!;
+      let retriedOnce = false;
+
+      if (i > 0) {
+        fallbackUsed = true;
+        emit({
+          type: 'provider_fallback',
+          from: providers[i - 1]!.provider,
+          to: candidate.provider,
+          model: candidate.modelName,
+          reason: 'Primary AI provider temporarily unavailable; switched to fallback.',
+        });
       }
-      assistantText += delta;
-      emit({ type: 'text_delta', delta });
+
+      while (true) {
+        let capturedProviderError: unknown = null;
+        let chunkEmitted = false;
+        try {
+          const result = streamText({
+            model: candidate.model,
+            system: systemPrompt,
+            messages: modelMessages,
+            tools,
+            maxOutputTokens: env.GENIE_MAX_OUTPUT_TOKENS,
+            stopWhen: stepCountIs(env.GENIE_MAX_STEPS),
+            abortSignal: combinedSignal,
+            onError: ({ error }) => {
+              capturedProviderError = error;
+            },
+          });
+
+          for await (const delta of result.textStream) {
+            if (ttftMs === null) {
+              ttftMs = Math.round((performance.now() - turnStart) * 100) / 100;
+            }
+            chunkEmitted = true;
+            assistantText += delta;
+            emit({ type: 'text_delta', delta });
+          }
+
+          if (capturedProviderError !== null) {
+            throw capturedProviderError;
+          }
+
+          const [steps, usage] = await Promise.all([result.steps, result.totalUsage]);
+          stepCount = Array.isArray(steps) ? steps.length : 1;
+          inputTokens = extractTokenCount(usage?.inputTokens);
+          outputTokens = extractTokenCount(usage?.outputTokens);
+          usedProvider = candidate;
+          succeeded = true;
+          break;
+        } catch (err) {
+          const rawErr = capturedProviderError ?? err;
+          lastError = rawErr;
+          const classified = classifyAiProviderError(rawErr);
+          const retryAfterMs = extractRetryAfterMs(rawErr);
+
+          if (
+            !retriedOnce &&
+            classified.code === 'AI_RATE_LIMITED' &&
+            retryAfterMs !== null &&
+            retryAfterMs > 0 &&
+            retryAfterMs <= 2000 &&
+            !toolState.hasMutatedState &&
+            !chunkEmitted
+          ) {
+            retriedOnce = true;
+            await new Promise((r) => setTimeout(r, retryAfterMs));
+            continue;
+          }
+
+          const canFailover =
+            i + 1 < providers.length &&
+            isFailoverEligibleErrorCode(classified.code) &&
+            !toolState.hasMutatedState &&
+            !chunkEmitted;
+
+          if (isFailoverEligibleErrorCode(classified.code)) {
+            markProviderCooldown(
+              candidate.provider,
+              retryAfterMs
+                ? Math.max(env.AI_PROVIDER_COOLDOWN_MS, retryAfterMs)
+                : env.AI_PROVIDER_COOLDOWN_MS,
+              nowFn().getTime(),
+            );
+          }
+
+          logger.warn(
+            {
+              userId,
+              conversationId: conversation.id,
+              provider: candidate.provider,
+              model: candidate.modelName,
+              errorCode: classified.code,
+              willFailover: canFailover,
+              hasMutatedState: toolState.hasMutatedState,
+              chunkEmitted,
+            },
+            'AI provider attempt failed',
+          );
+
+          if (!canFailover) {
+            throw rawErr;
+          }
+          break;
+        }
+      }
+
+      if (succeeded) break;
     }
 
-    const [steps, usage] = await Promise.all([result.steps, result.totalUsage]);
-    const stepCount = Array.isArray(steps) ? steps.length : 1;
-    const inputTokens = extractTokenCount(usage?.inputTokens);
-    const outputTokens = extractTokenCount(usage?.outputTokens);
+    if (!succeeded) {
+      throw lastError ?? new Error('All configured AI providers failed');
+    }
 
     if (!assistantText.trim()) {
       assistantText = toolState.pendingApproval
@@ -206,7 +817,11 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       0,
       Math.round((performance.now() - modelStart - toolState.totalToolDurationMs) * 100) / 100,
     );
-    const { costUsd, pricingNote } = estimateModelCostUsd(modelName, inputTokens, outputTokens);
+    const { costUsd, pricingNote } = estimateModelCostUsd(
+      usedProvider.modelName,
+      inputTokens,
+      outputTokens,
+    );
 
     const metrics: GenieTurnMetrics = {
       ttft_ms: ttftMs,
@@ -218,7 +833,9 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       input_tokens: inputTokens,
       output_tokens: outputTokens,
       estimated_cost_usd: costUsd,
-      model: modelName,
+      provider: usedProvider.provider,
+      fallback_used: fallbackUsed,
+      model: usedProvider.modelName,
       pricing_note: pricingNote,
     };
 
@@ -237,6 +854,9 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
           ...(toolState.pendingApproval
             ? { confirmation_id: toolState.pendingApproval.confirmation_id }
             : {}),
+          ...(toolState.ordersSeen.length > 0
+            ? { order_ids: toolState.ordersSeen.map((o) => o.id) }
+            : {}),
           metrics,
         },
       },
@@ -247,9 +867,16 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       {
         userId,
         conversationId: conversation.id,
-        model: modelName,
+        provider: usedProvider.provider,
+        fallbackUsed,
+        model: usedProvider.modelName,
+        toolScope,
+        contextDurationMs,
+        mcpInitDurationMs,
         ttftMs,
         totalMs,
+        modelDurationMs,
+        toolDurationMs: metrics.tool_duration_ms,
         toolCallCount: toolState.toolCallCount,
         stepCount,
         inputTokens,
@@ -265,16 +892,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       metrics,
     });
   } catch (err) {
-    const classified = classifyAiProviderError(capturedProviderError ?? err);
-    logger.warn(
-      {
-        userId,
-        conversationId: conversation.id,
-        errorCode: classified.code,
-        toolCallCount: toolState.toolCallCount,
-      },
-      'Genie turn failed',
-    );
+    const classified = classifyAiProviderError(err);
     emit({
       type: 'error',
       code: classified.code,

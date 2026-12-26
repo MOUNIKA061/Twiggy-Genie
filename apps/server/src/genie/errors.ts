@@ -7,6 +7,18 @@ export interface ClassifiedGenieError {
   statusCode: number;
 }
 
+export function extractRetryAfterMs(err: unknown): number | null {
+  if (!err || typeof err !== 'object') return null;
+  const headers = (err as { responseHeaders?: Record<string, string> }).responseHeaders;
+  const raw = headers?.['retry-after'] ?? headers?.['Retry-After'];
+  if (!raw) return null;
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs >= 0 && secs <= 60) {
+    return Math.round(secs * 1000);
+  }
+  return null;
+}
+
 export function classifyAiProviderError(err: unknown): ClassifiedGenieError {
   if (err instanceof AppError) {
     return {
@@ -30,7 +42,7 @@ export function classifyAiProviderError(err: unknown): ClassifiedGenieError {
     return {
       code: 'AI_AUTH_INVALID',
       message:
-        'Gemini API credentials are invalid or unauthorized. Please check server configuration.',
+        'AI provider credentials are invalid or unauthorized. Please check server configuration.',
       recoverable: false,
       statusCode: 503,
     };
@@ -39,7 +51,7 @@ export function classifyAiProviderError(err: unknown): ClassifiedGenieError {
   if (lower.includes('quota') || lower.includes('insufficient') || lower.includes('billing')) {
     return {
       code: 'AI_QUOTA_EXCEEDED',
-      message: 'Gemini API quota has been exhausted. Please try again later or check billing.',
+      message: 'AI provider quota has been exhausted. Please try again later or check billing.',
       recoverable: true,
       statusCode: 429,
     };
@@ -64,7 +76,7 @@ export function classifyAiProviderError(err: unknown): ClassifiedGenieError {
   ) {
     return {
       code: 'AI_MODEL_UNAVAILABLE',
-      message: 'Configured Gemini model is unavailable. Verify GEMINI_MODEL on the server.',
+      message: 'Configured AI model is unavailable. Verify model configuration on the server.',
       recoverable: false,
       statusCode: 503,
     };

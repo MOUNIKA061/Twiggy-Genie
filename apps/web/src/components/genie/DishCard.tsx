@@ -34,6 +34,10 @@ export function DishCard({ item, onSelect, disabled }: DishCardProps) {
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <Badge variant={dietVariant}>{item.veg_type}</Badge>
           {item.jain_friendly ? <Badge variant="success">Jain</Badge> : null}
+          {item.is_highest_rated ? <Badge variant="brand">Highest-rated</Badge> : null}
+          {item.is_fastest ? <Badge variant="success">Fastest</Badge> : null}
+          {item.is_cheapest ? <Badge variant="neutral">Lowest price</Badge> : null}
+          {item.meal_match ? <Badge variant="warning">Meal match</Badge> : null}
           {item.is_alternative ? <Badge variant="brand">Alternative</Badge> : null}
           <span className="inline-flex items-center gap-0.5 text-stone-600">
             <Star className="h-3 w-3 text-amber-500" aria-hidden="true" />

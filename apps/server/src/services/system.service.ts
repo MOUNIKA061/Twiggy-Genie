@@ -7,7 +7,12 @@ import {
   type ReadyResponse,
   type StatusResponse,
 } from '@twiggy/shared';
-import { isGeminiConfigured, isSupabaseConfigured, type EnvConfig } from '../config/env.js';
+import {
+  isAnyAiProviderConfigured,
+  isGeminiConfigured,
+  isSupabaseConfigured,
+  type EnvConfig,
+} from '../config/env.js';
 import { createAnonSupabaseClient } from '../db/supabase.js';
 
 export const SERVICE_NAME = 'twiggy-server';
@@ -161,7 +166,9 @@ export function getServiceStatus(env: EnvConfig): StatusResponse {
       commerceApiEnabled: isSupabaseConfigured(env),
       mcpServerEnabled: isSupabaseConfigured(env) && Boolean(env.SUPABASE_SECRET_KEY),
       genieAgentEnabled:
-        isSupabaseConfigured(env) && Boolean(env.SUPABASE_SECRET_KEY) && isGeminiConfigured(env),
+        isSupabaseConfigured(env) &&
+        Boolean(env.SUPABASE_SECRET_KEY) &&
+        isAnyAiProviderConfigured(env),
     },
     contracts: {
       mcpEndpoint: MCP_ENDPOINT_PATH,

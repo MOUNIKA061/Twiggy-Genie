@@ -55,7 +55,8 @@ USER node
 EXPOSE 4000
 
 # Liveness check uses built-in Node fetch (no curl/wget needed in Alpine).
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+# Uses /health (NOT /ready), since unconfigured shell mode intentionally returns HTTP 503 from /ready.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 # Exec form ensures SIGTERM reaches Node.js directly for graceful shutdown.

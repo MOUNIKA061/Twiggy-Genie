@@ -114,6 +114,7 @@ export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependen
   router.post(COMMERCE_API_PATHS.orders, requireAuth, orderController.place);
   router.get(COMMERCE_API_PATHS.orders, requireAuth, orderController.list);
   router.get(`${COMMERCE_API_PATHS.orders}/:id`, requireAuth, orderController.get);
+  router.get(`${COMMERCE_API_PATHS.orders}/:id/events`, requireAuth, orderController.events);
   router.post(`${COMMERCE_API_PATHS.orders}/:id/cancel`, requireAuth, orderController.cancel);
 
   // Authenticated MCP token management (per-user opaque tokens)
