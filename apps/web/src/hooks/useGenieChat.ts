@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  ApprovalAction,
-  ConversationMessage,
-  GenieApprovalPreview,
-  GenieRecommendationItem,
-  GenieToolTraceItem,
-  GenieTurnMetrics,
-  OrderDto,
+import {
+  classifyApprovalUtterance,
+  type ApprovalAction,
+  type ConversationMessage,
+  type GenieApprovalPreview,
+  type GenieRecommendationItem,
+  type GenieToolTraceItem,
+  type GenieTurnMetrics,
+  type OrderDto,
 } from '@twiggy/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.js';
@@ -104,6 +105,12 @@ export function useGenieChat(initialConversationId?: string, options: UseGenieCh
   const lastSubmissionRef = useRef<{ text: string; atMs: number } | null>(null);
   const onConversationCreatedRef = useRef(options.onConversationCreated);
   const onTurnProgressRef = useRef(options.onTurnProgress);
+  const submitApprovalRef = useRef<
+    (
+      confirmationId: string,
+      action: ApprovalAction,
+    ) => Promise<{ order?: OrderDto; error?: string }>
+  >(async () => ({}));
 
   useEffect(() => {
     onConversationCreatedRef.current = options.onConversationCreated;
@@ -261,6 +268,49 @@ export function useGenieChat(initialConversationId?: string, options: UseGenieCh
         return null;
       }
       lastSubmissionRef.current = { text: trimmed.toLowerCase(), atMs: nowMs };
+
+      // Single shared confirmation interceptor for BOTH text chat and Genie Live voice mode:
+      // typing "Yes, confirm my order" while a valid preview is active executes checkout ONCE
+      // via the trusted approval endpoint instead of asking the LLM (which would re-preview!).
+      if (pendingApproval && activeConversationId && !isApproving) {
+        const decision = classifyApprovalUtterance(trimmed);
+        if (decision === 'confirm') {
+          if (
+            pendingApproval.requires_high_value_approval &&
+            !pendingApproval.high_value_approved
+          ) {
+            setError({
+              code: 'HIGH_VALUE_APPROVAL_REQUIRED',
+              message: `Order exceeds ₹${pendingApproval.high_value_threshold_inr}. Please click Step 1: Approve High-Value Order first.`,
+            });
+            return null;
+          }
+          const approved = await submitApprovalRef.current(
+            pendingApproval.confirmation_id,
+            'confirm_order',
+          );
+          return {
+            conversationId: activeConversationId,
+            assistantText: approved.order
+              ? `Order placed from ${approved.order.restaurant_name ?? 'restaurant'} for ₹${approved.order.total_inr}.`
+              : (approved.error ?? 'Order confirmation failed.'),
+            recommendations: [],
+            orders: approved.order ? [approved.order] : [],
+            pendingApproval: null,
+            ...(approved.error ? { error: { message: approved.error } } : {}),
+          };
+        }
+        if (decision === 'decline') {
+          await submitApprovalRef.current(pendingApproval.confirmation_id, 'decline_order');
+          return {
+            conversationId: activeConversationId,
+            assistantText: 'Okay, I declined that order preview. Your cart is unchanged.',
+            recommendations: [],
+            orders: [],
+            pendingApproval: null,
+          };
+        }
+      }
 
       const turnEpoch = sessionEpochRef.current;
       const turnId = sendOpts?.turnId ?? crypto.randomUUID();
@@ -473,7 +523,16 @@ export function useGenieChat(initialConversationId?: string, options: UseGenieCh
         }
       }
     },
-    [accessToken, userId, activeConversationId, messages, queryClient, updateMessages],
+    [
+      accessToken,
+      userId,
+      activeConversationId,
+      messages,
+      pendingApproval,
+      isApproving,
+      queryClient,
+      updateMessages,
+    ],
   );
 
   const submitApproval = useCallback(
@@ -550,6 +609,10 @@ export function useGenieChat(initialConversationId?: string, options: UseGenieCh
     },
     [accessToken, userId, activeConversationId, isApproving, queryClient, updateMessages],
   );
+
+  useEffect(() => {
+    submitApprovalRef.current = submitApproval;
+  }, [submitApproval]);
 
   const deleteConversation = useCallback(
     async (conversationId: string) => {

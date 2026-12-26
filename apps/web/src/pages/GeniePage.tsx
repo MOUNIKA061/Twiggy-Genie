@@ -166,7 +166,7 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
               errorMessage={voice.errorMessage}
               speechSupported={voice.speechSupported}
               synthesisSupported={voice.synthesisSupported}
-              pendingApproval={genie.pendingApproval}
+              pendingApproval={null}
               isApproving={genie.isApproving}
               onLanguageChange={voice.setLanguage}
               onToggleMic={voice.toggleMicMute}
@@ -184,7 +184,7 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
           ) : (
             <MessageList
               messages={genie.messages}
-              pendingApproval={voice.isOpen ? null : genie.pendingApproval}
+              pendingApproval={genie.pendingApproval}
               progressText={genie.progressText}
               isStreaming={genie.isStreaming}
               isApproving={genie.isApproving}

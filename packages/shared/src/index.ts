@@ -6,3 +6,4 @@ export * from './schemas/genie.js';
 export * from './types/index.js';
 export * from './types/mcp.js';
 export * from './types/genie.js';
+export * from './utils/approval.js';

@@ -169,11 +169,26 @@ export const CartItemDtoSchema = z.object({
   line_total_paise: z.number().int().positive(),
   line_total_inr: z.number().positive(),
   is_available: z.boolean(),
+  restaurant_id: z.string().optional(),
+  restaurant_name: z.string().optional(),
+});
+
+export const CartRestaurantGroupDtoSchema = z.object({
+  restaurant: RestaurantDtoSchema,
+  items: z.array(CartItemDtoSchema),
+  item_count: z.number().int().min(0),
+  subtotal_paise: z.number().int().min(0),
+  subtotal_inr: z.number().min(0),
+  delivery_fee_paise: z.number().int().min(0),
+  delivery_fee_inr: z.number().min(0),
+  estimated_delivery_minutes: z.number().int().nullable(),
 });
 
 export const CartDtoSchema = z.object({
   cart_id: z.string().uuid().nullable(),
   restaurant: RestaurantDtoSchema.nullable(),
+  restaurant_groups: z.array(CartRestaurantGroupDtoSchema).optional(),
+  is_multi_restaurant: z.boolean().optional(),
   version: z.number().int().min(0),
   items: z.array(CartItemDtoSchema),
   item_count: z.number().int().min(0),
@@ -223,6 +238,8 @@ export const OrderPreviewDtoSchema = z.object({
   cart_id: z.string().uuid(),
   cart_version: z.number().int().min(1),
   restaurant: RestaurantDtoSchema,
+  restaurant_groups: z.array(CartRestaurantGroupDtoSchema).optional(),
+  is_multi_restaurant: z.boolean().optional(),
   items: z.array(CartItemDtoSchema),
   subtotal_paise: z.number().int().positive(),
   subtotal_inr: z.number().positive(),

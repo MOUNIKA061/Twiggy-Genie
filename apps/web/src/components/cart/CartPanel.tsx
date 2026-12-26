@@ -144,7 +144,24 @@ export function CartPanel({ cartState }: CartPanelProps) {
           <p className="text-sm text-stone-600">Your cart is empty.</p>
         ) : (
           <>
-            {cart.restaurant ? (
+            {cart.restaurant_groups && cart.restaurant_groups.length > 1 ? (
+              <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                <p className="font-semibold">
+                  Grouped multi-restaurant cart ({cart.restaurant_groups.length} restaurants)
+                </p>
+                <p>Items from different restaurants may arrive separately.</p>
+                <ul className="mt-1 space-y-0.5">
+                  {cart.restaurant_groups.map((grp) => (
+                    <li key={grp.restaurant.id} className="flex justify-between tabular-nums">
+                      <span>{grp.restaurant.name}</span>
+                      <span>
+                        ₹{grp.subtotal_inr} · ~{grp.estimated_delivery_minutes ?? 30}m
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : cart.restaurant ? (
               <div className="text-xs text-stone-600">
                 From <strong className="text-stone-900">{cart.restaurant.name}</strong> · v
                 {cart.version}

@@ -25,9 +25,10 @@ import { getRestaurantMenu, searchRestaurants } from '../services/catalog.servic
 import { listOrders } from '../services/order.service.js';
 import { isActiveOrderStatus, type OrderLifecycleOptions } from '../simulator/orderLifecycle.js';
 import {
-  findSameRestaurantCombos,
+  findMultiRestaurantCombos,
   rankDishCandidates,
   sanitizeDishSearchQuery,
+  selectDecisionRecommendations,
   type CandidateDish,
   type RecommendationSortMode,
 } from './discovery.js';
@@ -595,9 +596,9 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             }
           }
 
-          // Multi-category combined-meal budget mode (e.g. main + dessert under ₹350 COMBINED total)
+          // Multi-category combined-meal budget mode (same-restaurant first, then cross-restaurant)
           if (args.required_categories && args.required_categories.length >= 2) {
-            const comboRes = findSameRestaurantCombos(
+            const comboRes = findMultiRestaurantCombos(
               poolCandidates,
               args.required_categories,
               args.max_price,
@@ -703,7 +704,18 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             sanitizedQuery ? poolCandidates : undefined,
           );
 
-          const recs = [...ranked.exactMatches, ...ranked.relaxedAlternatives];
+          const fullRecs = [...ranked.exactMatches, ...ranked.relaxedAlternatives];
+          // Decision-making default: return 1 clear Best Pick + up to 2 distinct alternatives.
+          const recs = selectDecisionRecommendations(
+            ranked.exactMatches.length > 0 ? ranked.exactMatches : fullRecs,
+          );
+          if (ranked.exactMatches.length > 0 && ranked.relaxedAlternatives.length > 0) {
+            for (const alt of ranked.relaxedAlternatives) {
+              if (recs.length < 3 && !recs.some((r) => r.dish_id === alt.dish_id)) {
+                recs.push({ ...alt, rank: recs.length + 1 });
+              }
+            }
+          }
           const uniqueRestCount = new Set(recs.map((r) => r.restaurant_id)).size;
 
           if (recs.length > 0) {
@@ -737,6 +749,8 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
               ...(r.is_fastest ? { is_fastest: true } : {}),
               ...(r.is_cheapest ? { is_cheapest: true } : {}),
               ...(r.meal_match ? { meal_match: true } : {}),
+              ...(r.is_best_pick ? { is_best_pick: true } : {}),
+              ...(r.alternative_label ? { alternative_label: r.alternative_label } : {}),
               ...(r.is_alternative ? { is_alternative: true, alt_reason: r.reason } : {}),
             })),
           };

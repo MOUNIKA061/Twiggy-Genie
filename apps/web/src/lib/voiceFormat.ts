@@ -1,8 +1,13 @@
-import type { GenieRecommendationItem, OrderDto } from '@twiggy/shared';
+import {
+  classifyApprovalUtterance,
+  type ApprovalUtteranceDecision,
+  type GenieRecommendationItem,
+  type OrderDto,
+} from '@twiggy/shared';
 
 export type VoiceLanguageOption = 'en-IN' | 'hi-IN';
 
-export type VoiceApprovalDecision = 'confirm' | 'decline' | 'ambiguous';
+export type VoiceApprovalDecision = ApprovalUtteranceDecision;
 
 export type VoiceSessionState =
   | 'idle'
@@ -117,45 +122,14 @@ export function buildSpokenOrderSummary(order: OrderDto): string {
 }
 
 /**
- * Strictly classifies voice utterances during a pending checkout preview.
- * Only clear, unambiguous confirmations return 'confirm'.
- * Ambiguous speech ("maybe", "i think so", "what is the total") ALWAYS returns 'ambiguous'.
+ * Delegates directly to the shared single-source-of-truth approval classifier
+ * used identically by both text chat and Genie Live voice mode.
  */
 export function classifyVoiceApprovalUtterance(
   transcript: string,
   confidence?: number,
 ): VoiceApprovalDecision {
-  const clean = transcript.trim().toLowerCase();
-  if (!clean) return 'ambiguous';
-
-  // Reject low-confidence speech automatically when browser exposes confidence score.
-  if (typeof confidence === 'number' && confidence > 0 && confidence < 0.65) {
-    return 'ambiguous';
-  }
-
-  // Always check negation/decline/question FIRST so "don't confirm" never triggers 'confirm'.
-  if (
-    /\b(don't|dont|do not|never|no|not|cancel|stop|wait|hold|nahi|mat|abort|decline)\b/.test(
-      clean,
-    ) ||
-    clean.includes('?') ||
-    /\b(maybe|probably|think so|not sure|unsure|what is|how much|total|price)\b/.test(clean)
-  ) {
-    if (/\b(maybe|probably|think so|not sure|unsure|what is|how much|total|price)\b/.test(clean)) {
-      return 'ambiguous';
-    }
-    return 'decline';
-  }
-
-  if (
-    /^(yes,?\s*)?(confirm|place)(\s+(my|the|this))?\s+order(\s+now|\s+please)?[.!]*$/.test(clean) ||
-    /^(yes,?\s*)?(go ahead and )?place it[.!]*$/.test(clean) ||
-    /^(haan|ha),?\s*(order\s+)?confirm(\s+karo|\s+kar do)?[.!]*$/.test(clean)
-  ) {
-    return 'confirm';
-  }
-
-  return 'ambiguous';
+  return classifyApprovalUtterance(transcript, confidence);
 }
 
 /**

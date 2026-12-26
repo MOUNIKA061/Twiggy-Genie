@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 7 — Genie Live Voice Mode & Core Reliability Fixes (Local Implementation Complete).** Adds hands-free half-duplex browser voice mode (**Genie Live**) and optional composer dictation using Web Speech API (`SpeechRecognition` / `SpeechSynthesis`), safe speech formatting, voice checkout approval guardrails, fixed conversation URL restoration (`/genie/:conversationId`) with epoch-guarded SSE hydration, deterministic absolute quantity semantics (`"make it two"` vs `"add two more"`), `turn_id` deduplication, combined multi-category same-restaurant meal budgets, and persistent turn constraints. See [docs/VOICE_SETUP.md](docs/VOICE_SETUP.md), [docs/GENIE_ARCHITECTURE.md](docs/GENIE_ARCHITECTURE.md), [docs/GENIE_SETUP.md](docs/GENIE_SETUP.md), and [docs/GENIE_SAFETY.md](docs/GENIE_SAFETY.md).
+> **Current status:** **Phase 8 — Final Intelligence, Multi-Restaurant Checkout Migration, Evaluation & Reliability (Local Implementation Complete).** Adds weighted recommendation engine (`30%` rating / `30%` spice / `15%` price / `15%` speed / `10%` meal-time) with decision-first **Best Pick + 2 distinct alternatives**, unified text+voice approval interceptor eliminating repeated confirmations and flickering, instant greeting fast path, forward-only multi-restaurant checkout SQL migration (`20261226200000_multi_restaurant_checkout.sql`, **pending approval before applying to Supabase Cloud**) + pgTAP tests, grouped multi-restaurant `CartPanel` UI, and 40-intent deterministic evaluation (`docs/EVALUATION_REPORT.md`, `docs/EVALUATION_RESULTS.json`). **127/127** automated tests pass.
 
 ## Technology Stack
 

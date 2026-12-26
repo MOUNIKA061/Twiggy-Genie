@@ -81,6 +81,9 @@ export const GenieRecommendationItemSchema = z.object({
   is_fastest: z.boolean().optional(),
   is_cheapest: z.boolean().optional(),
   meal_match: z.boolean().optional(),
+  is_best_pick: z.boolean().optional(),
+  weighted_score: z.number().optional(),
+  alternative_label: z.string().optional(),
 });
 
 export const GenieApprovalPreviewSchema = z.object({

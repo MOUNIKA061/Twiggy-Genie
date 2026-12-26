@@ -64,6 +64,12 @@ function constantTimeHashMatch(aHex: string, bHex: string): boolean {
   return timingSafeEqual(aBuf, bBuf);
 }
 
+function normalizeCanonicalAddress(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export function computeCheckoutSnapshotHash(snapshot: {
   user_id: string;
   cart_id: string;
@@ -84,8 +90,8 @@ export function computeCheckoutSnapshotHash(snapshot: {
     items: [...snapshot.items].sort((a, b) => a.dish_id.localeCompare(b.dish_id)),
     subtotal_paise: snapshot.subtotal_paise,
     diet: snapshot.diet,
-    allergens: [...snapshot.allergens].sort(),
-    address: snapshot.address,
+    allergens: [...new Set(snapshot.allergens)].sort(),
+    address: normalizeCanonicalAddress(snapshot.address),
     max_budget_paise: snapshot.max_budget_paise,
   });
   return sha256Hex(canonical);
@@ -289,7 +295,8 @@ export async function previewOrder(
     budgetWarning = `Order total ₹${paiseToRupees(totalPaise)} exceeds your saved default budget of ₹${paiseToRupees(profile.default_budget_paise)}.`;
   }
 
-  const effectiveAddress = input.delivery_address ?? profile.address ?? null;
+  const effectiveAddress = normalizeCanonicalAddress(input.delivery_address ?? profile.address);
+  const profileAddressSnapshot = normalizeCanonicalAddress(profile.address);
   const effectiveLat = input.latitude ?? profile.latitude ?? null;
   const effectiveLng = input.longitude ?? profile.longitude ?? null;
 
@@ -343,8 +350,9 @@ export async function previewOrder(
       items: snapshotItems,
       subtotal_paise: subtotalPaise,
       diet: profile.diet,
-      allergens: [...profile.allergens].sort(),
+      allergens: [...new Set(profile.allergens)].sort(),
       delivery_address_snapshot: deliveryAddressSnapshot,
+      profile_address_snapshot: profileAddressSnapshot,
       max_budget_paise: maxBudgetPaise,
       ...(highValueChallenge ? { high_value_challenge_hash: sha256Hex(highValueChallenge) } : {}),
     },
@@ -596,6 +604,38 @@ export async function placeOrder(
     (confirmation.checkout_snapshot.delivery_address_snapshot as
       | { address?: string | null; latitude?: number | null; longitude?: number | null }
       | undefined) ?? {};
+  const hasProfileAddrSnap = Object.prototype.hasOwnProperty.call(
+    confirmation.checkout_snapshot,
+    'profile_address_snapshot',
+  );
+  const snapProfileAddress = hasProfileAddrSnap
+    ? normalizeCanonicalAddress(
+        confirmation.checkout_snapshot.profile_address_snapshot as string | null | undefined,
+      )
+    : undefined;
+  const liveProfileAddress = normalizeCanonicalAddress(profile.address);
+
+  // Detect real saved-address drift since preview (when snapshot recorded it).
+  if (hasProfileAddrSnap && snapProfileAddress !== liveProfileAddress) {
+    diagnostics?.logger?.warn(
+      {
+        requestId: diagnostics.requestId,
+        confirmationId,
+        diffFields: ['profile_address'],
+      },
+      'Checkout snapshot mismatch detected before RPC',
+    );
+    throw new AppError({
+      statusCode: 409,
+      code: 'CONFIRMATION_MISMATCH',
+      message: 'Your saved delivery address changed since preview; please preview the order again',
+    });
+  }
+
+  // Use the exact previewed effective address (handles explicit delivery_address overrides
+  // like "deliver to Office" without breaking snapshot verification against profile.address!).
+  const effectiveAddress = normalizeCanonicalAddress(snapAddrObj.address ?? profile.address);
+
   const maxBudgetPaise =
     typeof confirmation.checkout_snapshot.max_budget_paise === 'number'
       ? confirmation.checkout_snapshot.max_budget_paise
@@ -610,9 +650,32 @@ export async function placeOrder(
     subtotal_paise: subtotalPaise,
     diet: profile.diet,
     allergens: profile.allergens,
-    address: profile.address ?? snapAddrObj.address ?? null,
+    address: effectiveAddress,
     max_budget_paise: maxBudgetPaise,
   });
+
+  if (expectedHash !== confirmation.snapshot_hash) {
+    const diffFields: string[] = [];
+    if (cart.version !== confirmation.cart_version) diffFields.push('cart_version');
+    if (subtotalPaise !== confirmation.approved_total_paise) diffFields.push('subtotal_paise');
+    if (profile.diet !== confirmation.checkout_snapshot.diet) diffFields.push('diet');
+    const snapAllergens = Array.isArray(confirmation.checkout_snapshot.allergens)
+      ? [...new Set(confirmation.checkout_snapshot.allergens as string[])].sort().join(',')
+      : '';
+    if ([...new Set(profile.allergens)].sort().join(',') !== snapAllergens) {
+      diffFields.push('allergens');
+    }
+    diagnostics?.logger?.warn(
+      {
+        requestId: diagnostics.requestId,
+        confirmationId,
+        diffFields,
+        cartVersion: cart.version,
+        confCartVersion: confirmation.cart_version,
+      },
+      'Checkout snapshot hash mismatch detected before RPC',
+    );
+  }
 
   const eta = estimateDeliveryEta({
     restaurantLat: restaurant.lat,

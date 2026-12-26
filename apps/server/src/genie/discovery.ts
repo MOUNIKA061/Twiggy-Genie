@@ -7,6 +7,165 @@ import {
 
 export type RecommendationSortMode = 'balanced' | 'highest_rated' | 'fastest' | 'cheapest';
 
+export interface RankingWeights {
+  rating: number;
+  spice: number;
+  price: number;
+  speed: number;
+  mealTime: number;
+}
+
+/**
+ * Configurable weighted ranking defaults (sum = 1.0):
+ * Rating 30% | Taste/Spice 30% | Price/Value 15% | Delivery Speed 15% | Meal-time 10%.
+ */
+export const DEFAULT_RANKING_WEIGHTS: RankingWeights = {
+  rating: 0.3,
+  spice: 0.3,
+  price: 0.15,
+  speed: 0.15,
+  mealTime: 0.1,
+};
+
+export function resolveAdaptiveWeights(
+  sortMode: RecommendationSortMode,
+  hasSpicePreference: boolean,
+  custom?: Partial<RankingWeights>,
+): RankingWeights {
+  const base: RankingWeights =
+    sortMode === 'fastest'
+      ? { rating: 0.2, spice: 0.1, price: 0.1, speed: 0.55, mealTime: 0.05 }
+      : sortMode === 'cheapest'
+        ? { rating: 0.2, spice: 0.1, price: 0.55, speed: 0.1, mealTime: 0.05 }
+        : sortMode === 'highest_rated'
+          ? { rating: 0.55, spice: 0.15, price: 0.1, speed: 0.15, mealTime: 0.05 }
+          : hasSpicePreference
+            ? { rating: 0.25, spice: 0.4, price: 0.15, speed: 0.1, mealTime: 0.1 }
+            : DEFAULT_RANKING_WEIGHTS;
+
+  const merged: RankingWeights = { ...base, ...custom };
+  const total = merged.rating + merged.spice + merged.price + merged.speed + merged.mealTime;
+  if (total <= 0) return DEFAULT_RANKING_WEIGHTS;
+  return {
+    rating: merged.rating / total,
+    spice: merged.spice / total,
+    price: merged.price / total,
+    speed: merged.speed / total,
+    mealTime: merged.mealTime / total,
+  };
+}
+
+/**
+ * Computes a normalized weighted score in [0, 100] strictly AFTER hard constraints pass.
+ */
+export function computeWeightedDishScore(
+  d: CandidateDish,
+  ctx: {
+    weights: RankingWeights;
+    minPrice: number;
+    maxPrice: number;
+    minEta: number;
+    maxEta: number;
+    mealMatch: boolean;
+    preferredMinSpice?: number;
+    preferredMaxSpice?: number;
+  },
+): number {
+  const ratingNorm = Math.max(0, Math.min(1, d.rating / 5));
+
+  let spiceNorm = 0.6;
+  if (ctx.preferredMinSpice !== undefined) {
+    spiceNorm =
+      d.spice_level >= ctx.preferredMinSpice
+        ? Math.min(1, 0.7 + (d.spice_level - ctx.preferredMinSpice) * 0.15)
+        : Math.max(0, (d.spice_level / Math.max(1, ctx.preferredMinSpice)) * 0.4);
+  } else if (ctx.preferredMaxSpice !== undefined) {
+    spiceNorm =
+      d.spice_level <= ctx.preferredMaxSpice
+        ? 1
+        : Math.max(0, 1 - (d.spice_level - ctx.preferredMaxSpice) * 0.35);
+  }
+
+  const priceSpan = Math.max(1, ctx.maxPrice - ctx.minPrice);
+  const priceNorm = ctx.maxPrice > ctx.minPrice ? 1 - (d.price_inr - ctx.minPrice) / priceSpan : 1;
+
+  const etaSpan = Math.max(1, ctx.maxEta - ctx.minEta);
+  const speedNorm =
+    d.estimated_eta_minutes === null
+      ? 0.25
+      : ctx.maxEta > ctx.minEta
+        ? 1 - (d.estimated_eta_minutes - ctx.minEta) / etaSpan
+        : 1;
+
+  const mealNorm = ctx.mealMatch ? 1 : 0.2;
+
+  const raw =
+    ctx.weights.rating * ratingNorm +
+    ctx.weights.spice * spiceNorm +
+    ctx.weights.price * priceNorm +
+    ctx.weights.speed * speedNorm +
+    ctx.weights.mealTime * mealNorm;
+  return Math.round(raw * 1000) / 10;
+}
+
+/**
+ * Decision-making selector: transforms ranked eligible dishes into
+ * ONE clearly identified Best Pick + up to 2 genuinely distinct alternatives
+ * (Fastest, Cheapest, Higher-rated, or Different cuisine).
+ */
+export function selectDecisionRecommendations(
+  rankedItems: ReadonlyArray<GenieRecommendationItem>,
+): GenieRecommendationItem[] {
+  if (rankedItems.length === 0) return [];
+  const best: GenieRecommendationItem = {
+    ...rankedItems[0]!,
+    rank: 1,
+    is_best_pick: true,
+    alternative_label: 'Best match',
+  };
+  const chosen: GenieRecommendationItem[] = [best];
+  const usedIds = new Set<string>([best.dish_id]);
+
+  const tryAdd = (candidate: GenieRecommendationItem | undefined, label: string) => {
+    if (!candidate || chosen.length >= 3 || usedIds.has(candidate.dish_id)) return;
+    usedIds.add(candidate.dish_id);
+    chosen.push({
+      ...candidate,
+      rank: chosen.length + 1,
+      is_alternative: true,
+      alternative_label: label,
+      reason: `${label}: ${candidate.reason}`,
+    });
+  };
+
+  tryAdd(
+    rankedItems.find((i) => i.is_fastest && i.dish_id !== best.dish_id),
+    'Fastest option',
+  );
+  tryAdd(
+    rankedItems.find((i) => i.is_cheapest && i.dish_id !== best.dish_id),
+    'Cheapest option',
+  );
+  tryAdd(
+    rankedItems.find((i) => i.is_highest_rated && i.dish_id !== best.dish_id),
+    'Highest-rated option',
+  );
+  tryAdd(
+    rankedItems.find(
+      (i) => i.cuisine && best.cuisine && i.cuisine !== best.cuisine && !usedIds.has(i.dish_id),
+    ),
+    'Different cuisine',
+  );
+  if (chosen.length < 3) {
+    tryAdd(
+      rankedItems.find((i) => !usedIds.has(i.dish_id)),
+      'Strong alternative',
+    );
+  }
+
+  return chosen;
+}
+
 export interface CandidateDish {
   id: string;
   name: string;
@@ -517,5 +676,112 @@ export function findSameRestaurantCombos(
       .sort((a, b) => b.rating - a.rating || a.price_inr - b.price_inr)
       .slice(0, 4),
     reason: `No single open restaurant had an eligible ${label} combo${budgetNote}. Would you like a partial alternative instead?`,
+  };
+}
+
+/**
+ * Multi-restaurant combined-budget combo finder (Phase 8):
+ * Ranks complete same-restaurant combos FIRST, then allows cross-restaurant
+ * combinations (e.g. main from R1 + dessert from R2) within combined budget,
+ * keeping candidate sets strictly bounded.
+ */
+export function findMultiRestaurantCombos(
+  pool: ReadonlyArray<CandidateDish>,
+  requiredCategories: ReadonlyArray<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'>,
+  maxTotalBudgetInr?: number,
+  maxEtaMinutes?: number,
+): {
+  combos: Array<MealComboMatch & { is_multi_restaurant: boolean }>;
+  partialMatches: CandidateDish[];
+  reason: string | null;
+} {
+  const uniqueCats = [...new Set(requiredCategories)];
+  if (uniqueCats.length < 2) {
+    return { combos: [], partialMatches: [], reason: null };
+  }
+
+  const same = findSameRestaurantCombos(pool, uniqueCats, maxTotalBudgetInr, maxEtaMinutes);
+  const sameTagged = same.combos.map((c) => ({ ...c, is_multi_restaurant: false }));
+  if (sameTagged.length > 0) {
+    return { combos: sameTagged, partialMatches: [], reason: null };
+  }
+
+  // Cross-restaurant bounded search (top 4 cheapest+highest-rated dishes per category)
+  const buckets = uniqueCats.map((cat) =>
+    pool
+      .filter((d) => {
+        if (!d.is_available) return false;
+        if (
+          maxEtaMinutes !== undefined &&
+          (d.estimated_eta_minutes === null || d.estimated_eta_minutes > maxEtaMinutes)
+        ) {
+          return false;
+        }
+        return classifyDishMealCategory(d.name) === cat;
+      })
+      .sort((a, b) => a.price_inr - b.price_inr || b.rating - a.rating)
+      .slice(0, 4),
+  );
+
+  if (buckets.some((b) => b.length === 0)) {
+    return {
+      combos: [],
+      partialMatches: same.partialMatches,
+      reason: `Could not find eligible dishes for every requested category (${uniqueCats.join(' + ')}). Would you like a partial alternative?`,
+    };
+  }
+
+  const found: Array<MealComboMatch & { is_multi_restaurant: boolean }> = [];
+  const combine = (idx: number, picked: CandidateDish[], total: number) => {
+    if (found.length >= 4) return;
+    if (maxTotalBudgetInr !== undefined && total > maxTotalBudgetInr) return;
+    if (idx === buckets.length) {
+      const restIds = new Set(picked.map((p) => p.restaurant_id));
+      const maxEta = picked.reduce<number | null>(
+        (acc, p) =>
+          p.estimated_eta_minutes === null
+            ? acc
+            : acc === null
+              ? p.estimated_eta_minutes
+              : Math.max(acc, p.estimated_eta_minutes),
+        null,
+      );
+      const avgRating =
+        Math.round((picked.reduce((s, p) => s + p.rating, 0) / picked.length) * 100) / 100;
+      found.push({
+        restaurant_id: picked[0]!.restaurant_id,
+        restaurant_name:
+          restIds.size > 1
+            ? [...new Set(picked.map((p) => p.restaurant_name))].join(' + ')
+            : picked[0]!.restaurant_name,
+        items: picked,
+        combined_price_inr: total,
+        combined_eta_minutes: maxEta,
+        avg_rating: avgRating,
+        is_multi_restaurant: restIds.size > 1,
+      });
+      return;
+    }
+    for (const candidate of buckets[idx]!) {
+      combine(idx + 1, [...picked, candidate], total + candidate.price_inr);
+    }
+  };
+  combine(0, [], 0);
+
+  found.sort(
+    (a, b) =>
+      Number(a.is_multi_restaurant) - Number(b.is_multi_restaurant) ||
+      b.avg_rating - a.avg_rating ||
+      a.combined_price_inr - b.combined_price_inr,
+  );
+
+  if (found.length > 0) {
+    return { combos: found, partialMatches: [], reason: null };
+  }
+
+  return {
+    combos: [],
+    partialMatches: same.partialMatches,
+    reason: `No combination of ${uniqueCats.join(' + ')} fit within ₹${maxTotalBudgetInr ?? '?'} combined. Would you like a partial alternative instead?`,
   };
 }

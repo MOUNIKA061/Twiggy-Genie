@@ -128,6 +128,13 @@ function extractTokenCount(raw: unknown): number | null {
   return null;
 }
 
+function isSimpleGreeting(message: string): boolean {
+  const m = message.trim().toLowerCase();
+  return /^(hi|hello|hey|hey genie|hi genie|hello genie|namaste|good morning|good afternoon|good evening|yo|sup)[.!?]*$/.test(
+    m,
+  );
+}
+
 function isSimpleOrderTrackingQuery(message: string): boolean {
   const m = message.trim().toLowerCase();
   return /^(where is my order|track my order|track order|order status|status of my order|check my order|is my order delivered|has my food been delivered|how long until it arrives|what is my eta|what is my estimated delivery time|eta of my order|mera order kahan hai|order kahan hai|show my orders|list my orders|my order history|recent orders|show my recent orders)\??[.!]*$/.test(
@@ -218,6 +225,45 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
   // Load conversation history early if turnId is provided for strict backend deduplication.
   const userMeta = options.turnId ? { turn_id: options.turnId } : {};
+
+  // Instant 0-token greeting fast path (no 8s LLM round trip just to say hello).
+  if (isSimpleGreeting(userMessage)) {
+    const mealCtx = resolveMealContext(nowFn());
+    await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'user', content: userMessage, metadata: userMeta },
+      nowFn(),
+    );
+    const replyText = `Hi! It’s ${mealCtx.label.toLowerCase()} time — tell me what you feel like eating (and any budget or spice preference) and I’ll pick the best match for you.`;
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: 0,
+      tool_call_count: 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-greeting',
+      pricing_note: 'Deterministic greeting fast path (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
 
   // Deterministic safety guard for negated cancellation ("don't cancel my order", "cancel mat").
   if (isNegatedCancelRequest(userMessage)) {

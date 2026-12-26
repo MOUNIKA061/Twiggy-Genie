@@ -14,14 +14,24 @@ export function DishCard({ item, onSelect, disabled }: DishCardProps) {
     item.veg_type === 'veg' ? 'success' : item.veg_type === 'egg' ? 'warning' : 'danger';
 
   return (
-    <div className="flex flex-col justify-between gap-2 rounded-lg border border-stone-200 bg-white p-3 shadow-xs">
+    <div
+      className={`flex flex-col justify-between gap-2 rounded-lg border p-3 shadow-xs ${
+        item.is_best_pick ? 'border-2 border-brand-500 bg-brand-50/30' : 'border-stone-200 bg-white'
+      }`}
+    >
       <div className="space-y-1">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-stone-900">
-              <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-50 text-[11px] font-bold text-brand-700">
-                {item.rank}
-              </span>
+              {item.is_best_pick ? (
+                <span className="mr-1.5 inline-flex items-center rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                  Best pick
+                </span>
+              ) : (
+                <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-50 text-[11px] font-bold text-brand-700">
+                  {item.rank}
+                </span>
+              )}
               {item.dish_name}
             </p>
             <p className="truncate text-xs text-stone-500">{item.restaurant_name}</p>
@@ -38,7 +48,9 @@ export function DishCard({ item, onSelect, disabled }: DishCardProps) {
           {item.is_fastest ? <Badge variant="success">Fastest</Badge> : null}
           {item.is_cheapest ? <Badge variant="neutral">Lowest price</Badge> : null}
           {item.meal_match ? <Badge variant="warning">Meal match</Badge> : null}
-          {item.is_alternative ? <Badge variant="brand">Alternative</Badge> : null}
+          {item.is_alternative ? (
+            <Badge variant="brand">{item.alternative_label ?? 'Alternative'}</Badge>
+          ) : null}
           <span className="inline-flex items-center gap-0.5 text-stone-600">
             <Star className="h-3 w-3 text-amber-500" aria-hidden="true" />
             {item.rating.toFixed(1)}

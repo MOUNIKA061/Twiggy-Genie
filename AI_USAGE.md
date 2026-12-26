@@ -214,3 +214,22 @@ This document records actual AI assistance used during development.
 - Browser speech recognition may transmit audio to the browser vendor's remote service; Hinglish code-switching accuracy depends on browser engine support.
 - High-value orders (`> ₹2,000`) intentionally retain visual Step 1 approval on screen.
 - GitHub Actions runs (`database.yml`, `docker.yml`) remain pending remote push/trigger.
+
+## Phase 8 — Final Intelligence, Multi-Restaurant Commerce, Performance & Evaluation (2026-12-26)
+
+### Task Performed
+
+- Added weighted deterministic ranking engine (`DEFAULT_RANKING_WEIGHTS`: 30/30/15/15/10), adaptive priority weights (`fastest`, `cheapest`, `highest_rated`, `spicy`), decision-first `selectDecisionRecommendations` (1 `Best Pick` + up to 2 distinct alternatives), and cross-restaurant `findMultiRestaurantCombos` in `apps/server/src/genie/discovery.ts`.
+- Unified text and voice confirmation logic into `packages/shared/src/utils/approval.ts` (`classifyApprovalUtterance`), wired into `useGenieChat.ts` so typing `"Yes, confirm my order"` executes checkout directly without re-calling Gemini or regenerating previews.
+- Consolidated `ApprovalCard` into a single persistent slot inside `GeniePage.tsx` (eliminating duplicate mount flickering between `VoiceMode` and `MessageList`) and highlighted `Best pick` + `alternative_label` in `DishCard.tsx`.
+- Added instant 0-token greeting fast path in `agent.ts`.
+- Authored forward-only, non-destructive SQL migration `supabase/migrations/20261226200000_multi_restaurant_checkout.sql` (`public.checkout_groups`, nullable `orders.checkout_group_id`, nullable `carts.restaurant_id`, atomic `place_multi_order_atomic` RPC with RLS and explicit grants, safe invalidation of incompatible pending confirmations) plus pgTAP suite `supabase/tests/multi_restaurant_checkout_test.sql`. **Not applied to Supabase Cloud** (awaiting developer approval).
+- Added backward-compatible `restaurant_groups` support in `packages/shared/src/schemas/commerce.ts` and multi-restaurant grouping display in `CartPanel.tsx`.
+- Created reproducible 40-intent competition evaluation runner `scripts/eval-phase8.ts`, generating `docs/EVALUATION_RESULTS.json` (`40/40`, `0` constraint violations, `p50=0.95ms`, `p95=3.71ms`) and `docs/EVALUATION_REPORT.md`.
+- Added Phase 8 unit and integration test suites (`genie-phase8.test.ts`).
+
+### Known Limitations
+
+- Forward-only migration `20261226200000_multi_restaurant_checkout.sql` has **not** been applied to Supabase Cloud yet; single-restaurant cart runtime remains active until approved and migrated.
+- The 40/40 evaluation score reflects deterministic guardrail/ranker correctness, not 40 live LLM turns.
+- Remote GitHub Actions runs (`database.yml`, `docker.yml`) and physical Chrome/Edge microphone/speaker verification remain pending.
