@@ -7,6 +7,7 @@ import {
   paiseToRupees,
   type ApproveHighValueRequest,
   type CancelOrderRequest,
+  type CartItemDto,
   type OrderDto,
   type OrderItemDto,
   type OrderPreviewDto,
@@ -187,14 +188,20 @@ export async function previewOrder(
     throw new AppError({ statusCode: 409, code: 'EMPTY_CART', message: 'Your cart is empty' });
   }
 
-  const [cartItems, restaurant] = await Promise.all([
-    listCartItems(adminClient, cart.id),
-    findRestaurantById(adminClient, cart.restaurant_id),
-  ]);
+  const cartItems = await listCartItems(adminClient, cart.id);
 
   if (cartItems.length === 0) {
     throw new AppError({ statusCode: 409, code: 'EMPTY_CART', message: 'Your cart is empty' });
   }
+
+  const uniqueRestIds = [...new Set(cartItems.map((i) => i.restaurant_id))].sort();
+  const restRows = await Promise.all(
+    uniqueRestIds.map((id) => findRestaurantById(adminClient, id)),
+  );
+  const restById = new Map(
+    restRows.filter((r): r is NonNullable<typeof r> => r !== null).map((r) => [r.id, r]),
+  );
+  const restaurant = restById.get(cart.restaurant_id ?? uniqueRestIds[0]!) ?? null;
 
   if (!restaurant) {
     throw new AppError({
@@ -204,13 +211,23 @@ export async function previewOrder(
     });
   }
 
-  const availability = evaluateRestaurantAvailability(restaurant, now);
-  if (!availability.currentlyOpen) {
-    throw new AppError({
-      statusCode: 409,
-      code: 'RESTAURANT_CLOSED',
-      message: `${restaurant.name} is currently closed: ${availability.reason}`,
-    });
+  for (const rId of uniqueRestIds) {
+    const r = restById.get(rId);
+    if (!r) {
+      throw new AppError({
+        statusCode: 404,
+        code: 'RESTAURANT_NOT_FOUND',
+        message: `Restaurant ${rId} no longer exists`,
+      });
+    }
+    const availability = evaluateRestaurantAvailability(r, now);
+    if (!availability.currentlyOpen) {
+      throw new AppError({
+        statusCode: 409,
+        code: 'RESTAURANT_CLOSED',
+        message: `${r.name} is currently closed: ${availability.reason}`,
+      });
+    }
   }
 
   const dishes = await findDishesByIds(
@@ -221,7 +238,7 @@ export async function previewOrder(
 
   let subtotalPaise = 0;
   let maxPrepMinutes = 0;
-  const previewItems = [];
+  const previewItems: CartItemDto[] = [];
   const snapshotItems = [];
 
   for (const row of cartItems) {
@@ -316,11 +333,14 @@ export async function previewOrder(
     ? `hv_${randomBytes(24).toString('base64url')}`
     : null;
 
+  const isMultiRest = uniqueRestIds.length > 1;
+  const canonicalRestaurantKey = isMultiRest ? uniqueRestIds.join(',') : restaurant.id;
+
   const snapshotHash = computeCheckoutSnapshotHash({
     user_id: userId,
     cart_id: cart.id,
     cart_version: cart.version,
-    restaurant_id: restaurant.id,
+    restaurant_id: canonicalRestaurantKey,
     items: snapshotItems,
     subtotal_paise: subtotalPaise,
     diet: profile.diet,
@@ -341,6 +361,41 @@ export async function previewOrder(
 
   const expiresAt = new Date(now.getTime() + config.confirmationTtlSeconds * 1000).toISOString();
 
+  // Build per-restaurant grouping metadata so preview & checkout UI show separate arrivals clearly.
+  const previewGroups = uniqueRestIds
+    .map((rId) => {
+      const r = restById.get(rId);
+      if (!r) return null;
+      const gItems = previewItems.filter((it) => {
+        const ci = cartItems.find((c) => c.dish_id === it.dish_id);
+        return ci?.restaurant_id === rId;
+      });
+      const gSub = gItems.reduce((s, it) => s + it.line_total_paise, 0);
+      const gCount = gItems.reduce((m, it) => m + it.quantity, 0);
+      const gMaxPrep = gItems.reduce((m, it) => Math.max(m, it.prep_minutes), 15);
+      const gDto = toRestaurantDto(r, {
+        userLat: effectiveLat,
+        userLng: effectiveLng,
+        prepMinutes: gMaxPrep,
+        now,
+      });
+      return {
+        restaurant: gDto,
+        items: gItems,
+        item_count: gCount,
+        subtotal_paise: gSub,
+        subtotal_inr: paiseToRupees(gSub),
+        delivery_fee_paise: 0,
+        delivery_fee_inr: 0,
+        estimated_delivery_minutes: gDto.estimated_eta_minutes,
+      };
+    })
+    .filter((g): g is NonNullable<typeof g> => g !== null);
+
+  const combinedEstimatedMinutes = isMultiRest
+    ? Math.max(...previewGroups.map((g) => g.estimated_delivery_minutes ?? estimatedMinutes))
+    : estimatedMinutes;
+
   const confirmation = await insertConfirmation(adminClient, {
     user_id: userId,
     cart_id: cart.id,
@@ -354,6 +409,11 @@ export async function previewOrder(
       delivery_address_snapshot: deliveryAddressSnapshot,
       profile_address_snapshot: profileAddressSnapshot,
       max_budget_paise: maxBudgetPaise,
+      restaurant_groups: previewGroups.map((g) => ({
+        restaurant_id: g.restaurant.id,
+        subtotal_paise: g.subtotal_paise,
+        estimated_delivery_minutes: g.estimated_delivery_minutes,
+      })),
       ...(highValueChallenge ? { high_value_challenge_hash: sha256Hex(highValueChallenge) } : {}),
     },
     snapshot_hash: snapshotHash,
@@ -371,6 +431,8 @@ export async function previewOrder(
       prepMinutes: maxPrepMinutes || 15,
       now,
     }),
+    restaurant_groups: previewGroups,
+    is_multi_restaurant: isMultiRest,
     items: previewItems,
     subtotal_paise: subtotalPaise,
     subtotal_inr: paiseToRupees(subtotalPaise),
@@ -380,7 +442,7 @@ export async function previewOrder(
     discount_inr: paiseToRupees(discountPaise),
     total_paise: totalPaise,
     total_inr: paiseToRupees(totalPaise),
-    estimated_delivery_minutes: estimatedMinutes,
+    estimated_delivery_minutes: combinedEstimatedMinutes,
     delivery_address: effectiveAddress,
     budget_warning: budgetWarning,
     requires_high_value_approval: requiresHighValueApproval,
@@ -488,6 +550,7 @@ function toOrderDto(
     restaurant_id: row.restaurant_id,
     restaurant_name: restaurantName,
     confirmation_id: row.confirmation_id,
+    ...(row.checkout_group_id !== undefined ? { checkout_group_id: row.checkout_group_id } : {}),
     status: row.status,
     subtotal_paise: row.subtotal_paise,
     subtotal_inr: paiseToRupees(row.subtotal_paise),
@@ -556,10 +619,15 @@ export async function placeOrder(
     });
   }
 
-  const [cartItems, restaurant] = await Promise.all([
-    listCartItems(adminClient, cart.id),
-    findRestaurantById(adminClient, cart.restaurant_id),
-  ]);
+  const cartItems = await listCartItems(adminClient, cart.id);
+  const uniqueRestIds = [...new Set(cartItems.map((i) => i.restaurant_id))].sort();
+  const restRows = await Promise.all(
+    uniqueRestIds.map((id) => findRestaurantById(adminClient, id)),
+  );
+  const restById = new Map(
+    restRows.filter((r): r is NonNullable<typeof r> => r !== null).map((r) => [r.id, r]),
+  );
+  const restaurant = restById.get(cart.restaurant_id ?? uniqueRestIds[0]!) ?? null;
 
   if (!restaurant) {
     throw new AppError({
@@ -569,7 +637,13 @@ export async function placeOrder(
     });
   }
 
-  const availability = evaluateRestaurantAvailability(restaurant, now);
+  const isMultiRest = uniqueRestIds.length > 1;
+  const openMap: Record<string, boolean> = {};
+  for (const rId of uniqueRestIds) {
+    const r = restById.get(rId);
+    openMap[rId] = r ? evaluateRestaurantAvailability(r, now).currentlyOpen : false;
+  }
+  const availability = { currentlyOpen: Object.values(openMap).every(Boolean) };
   const dishes = await findDishesByIds(
     adminClient,
     cartItems.map((i) => i.dish_id),
@@ -645,7 +719,7 @@ export async function placeOrder(
     user_id: userId,
     cart_id: cart.id,
     cart_version: cart.version,
-    restaurant_id: restaurant.id,
+    restaurant_id: isMultiRest ? uniqueRestIds.join(',') : restaurant.id,
     items: snapshotItems,
     subtotal_paise: subtotalPaise,
     diet: profile.diet,
@@ -687,6 +761,56 @@ export async function placeOrder(
   });
 
   const rpcStart = performance.now();
+  if (isMultiRest) {
+    const etaMap: Record<string, number> = {};
+    for (const rId of uniqueRestIds) {
+      const r = restById.get(rId);
+      const rItems = cartItems.filter((ci) => ci.restaurant_id === rId);
+      const rMaxPrep = rItems.reduce(
+        (m, ci) => Math.max(m, dishById.get(ci.dish_id)?.prep_minutes ?? 15),
+        15,
+      );
+      const rEta = r
+        ? estimateDeliveryEta({
+            restaurantLat: r.lat,
+            restaurantLng: r.lng,
+            restaurantCity: r.city,
+            prepMinutes: rMaxPrep,
+            userLat: snapAddrObj.latitude ?? profile.latitude ?? null,
+            userLng: snapAddrObj.longitude ?? profile.longitude ?? null,
+          })
+        : null;
+      etaMap[rId] = rEta?.etaMinutes ?? rMaxPrep + 15;
+    }
+
+    const { data: groupId, error: multiErr } = await adminClient.rpc('place_multi_order_atomic', {
+      p_user_id: userId,
+      p_confirmation_id: confirmationId,
+      p_expected_snapshot_hash: expectedHash,
+      p_restaurant_open_map: openMap,
+      p_restaurant_eta_map: etaMap,
+    });
+    recordCheckoutRpcDuration(performance.now() - rpcStart);
+    if (multiErr || typeof groupId !== 'string') {
+      throw mapRpcError(
+        multiErr ?? { message: 'CHECKOUT_FAILED: Failed to create grouped checkout' },
+        'place_order_atomic',
+        diagnostics,
+      );
+    }
+    const allUserOrders = await listOrders(adminClient, userId, now);
+    const created =
+      allUserOrders.find((o) => o.confirmation_id === confirmationId) ?? allUserOrders[0];
+    if (!created) {
+      throw new AppError({
+        statusCode: 500,
+        code: 'CHECKOUT_FAILED',
+        message: 'Grouped checkout completed but created orders could not be loaded.',
+      });
+    }
+    return created;
+  }
+
   const { data: orderId, error } = await adminClient.rpc('place_order_atomic', {
     p_user_id: userId,
     p_confirmation_id: confirmationId,

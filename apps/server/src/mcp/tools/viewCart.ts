@@ -35,10 +35,24 @@ export const viewCartTool = {
       cart_id: cart.cart_id,
       version: cart.version,
       empty: cart.items.length === 0,
+      is_multi_restaurant: cart.is_multi_restaurant ?? false,
       restaurant: cart.restaurant ? formatMcpRestaurant(cart.restaurant) : null,
+      ...(cart.restaurant_groups
+        ? {
+            restaurant_groups: cart.restaurant_groups.map((g) => ({
+              restaurant: formatMcpRestaurant(g.restaurant),
+              item_count: g.item_count,
+              subtotal_inr: g.subtotal_inr,
+              delivery_fee_inr: g.delivery_fee_inr,
+              estimated_delivery_minutes: g.estimated_delivery_minutes,
+            })),
+          }
+        : {}),
       items: cart.items.map((item) => ({
         dish_id: item.dish_id,
         name: item.name,
+        ...(item.restaurant_id ? { restaurant_id: item.restaurant_id } : {}),
+        ...(item.restaurant_name ? { restaurant_name: item.restaurant_name } : {}),
         quantity: item.quantity,
         unit_price_inr: item.unit_price_inr,
         line_total_inr: item.line_total_inr,

@@ -15,6 +15,7 @@ export interface McpRequestContext {
   logger: Logger;
   requestId?: string;
   orderConfig: OrderServiceConfig;
+  multiRestaurantEnabled?: boolean;
   now: () => Date;
 }
 

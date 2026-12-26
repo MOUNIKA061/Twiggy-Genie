@@ -237,6 +237,7 @@ export function createMcpRouter(options: McpRouterOptions): Router {
           confirmationTtlSeconds: env.CONFIRMATION_TTL_SECONDS,
           highValueThresholdInr: env.HIGH_VALUE_ORDER_THRESHOLD,
         },
+        multiRestaurantEnabled: env.MULTI_RESTAURANT_CART,
         now: nowFn,
       },
       async () => {

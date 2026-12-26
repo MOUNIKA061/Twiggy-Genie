@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 8 — Final Intelligence, Multi-Restaurant Checkout Migration, Evaluation & Reliability (Local Implementation Complete).** Adds weighted recommendation engine (`30%` rating / `30%` spice / `15%` price / `15%` speed / `10%` meal-time) with decision-first **Best Pick + 2 distinct alternatives**, unified text+voice approval interceptor eliminating repeated confirmations and flickering, instant greeting fast path, forward-only multi-restaurant checkout SQL migration (`20261226200000_multi_restaurant_checkout.sql`, **pending approval before applying to Supabase Cloud**) + pgTAP tests, grouped multi-restaurant `CartPanel` UI, and 40-intent deterministic evaluation (`docs/EVALUATION_REPORT.md`, `docs/EVALUATION_RESULTS.json`). **127/127** automated tests pass.
+> **Current status:** **Phase 8.1 — Multi-Restaurant Runtime, Rollback Tests & Live 25-Intent Evaluation (Local Implementation Complete).** Adds `MULTI_RESTAURANT_CART` runtime support (default `false` until Migration 6 `20261226200000_multi_restaurant_checkout.sql` is approved and applied to Supabase Cloud), `place_multi_order_atomic` integration & rollback tests, pgTAP CI fixes (`col_is_null`, `12`-table RLS count, 19 behavioral multi-restaurant assertions), **133/133** passing automated tests (`32/32` files), **40/40** deterministic guardrail/ranker eval (`docs/EVALUATION_RESULTS.json`), and **24/25 (`96.0%`, `0` violations, `0` unauthorized orders)** live end-to-end Genie API eval (`docs/LIVE_EVALUATION_RESULTS.json`, `docs/EVALUATION_REPORT.md`).
 
 ## Technology Stack
 

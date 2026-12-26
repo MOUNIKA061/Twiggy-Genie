@@ -5,7 +5,7 @@ import { measureDbCall } from '../utils/requestTiming.js';
 export interface CartDbRow {
   id: string;
   user_id: string;
-  restaurant_id: string;
+  restaurant_id: string | null;
   status: 'active' | 'converted' | 'abandoned';
   version: number;
   created_at: string;
@@ -43,6 +43,7 @@ export interface OrderDbRow {
   user_id: string;
   restaurant_id: string;
   confirmation_id: string;
+  checkout_group_id?: string | null;
   status: OrderStatus;
   subtotal_paise: number;
   delivery_fee_paise: number;
@@ -99,7 +100,7 @@ export async function findActiveCartByUser(
 export async function createActiveCart(
   adminClient: SupabaseClient,
   userId: string,
-  restaurantId: string,
+  restaurantId: string | null,
 ): Promise<CartDbRow> {
   const { data, error } = await measureDbCall(() =>
     adminClient

@@ -275,6 +275,7 @@ export const OrderDtoSchema = z.object({
   restaurant_id: z.string(),
   restaurant_name: z.string().nullable(),
   confirmation_id: z.string().uuid(),
+  checkout_group_id: z.string().uuid().nullable().optional(),
   status: OrderStatusSchema,
   subtotal_paise: z.number().int().positive(),
   subtotal_inr: z.number().positive(),
@@ -300,6 +301,7 @@ export type DishDto = z.infer<typeof DishDtoSchema>;
 export type AddCartItemRequest = z.infer<typeof AddCartItemRequestSchema>;
 export type UpdateCartItemRequest = z.infer<typeof UpdateCartItemRequestSchema>;
 export type CartItemDto = z.infer<typeof CartItemDtoSchema>;
+export type CartRestaurantGroupDto = z.infer<typeof CartRestaurantGroupDtoSchema>;
 export type CartDto = z.infer<typeof CartDtoSchema>;
 export type PreviewOrderRequest = z.infer<typeof PreviewOrderRequestSchema>;
 export type ApproveHighValueRequest = z.infer<typeof ApproveHighValueRequestSchema>;
