@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { McpTokenDbRow, OrderStatus, ProfileDbRow } from '@twiggy/shared';
+import type {
+  ConversationDbRow,
+  McpTokenDbRow,
+  MessageDbRow,
+  OrderStatus,
+  ProfileDbRow,
+} from '@twiggy/shared';
 import type { DishDbRow, RestaurantDbRow } from '../../src/repositories/catalog.repository.js';
 import type {
   CartDbRow,
@@ -29,6 +35,8 @@ export interface InMemoryCommerceStore {
   orders: Map<string, OrderDbRow>;
   orderItems: OrderItemDbRow[];
   tokens: Map<string, StoredMcpTokenRow>;
+  conversations: Map<string, ConversationDbRow>;
+  messages: Map<string, MessageDbRow>;
 }
 
 function stripTokenHash(row: StoredMcpTokenRow): McpTokenDbRow {
@@ -326,6 +334,8 @@ export function seedMcpCommerceStore(baseTime: Date = new Date()): InMemoryComme
     orders: new Map(),
     orderItems: [],
     tokens: new Map(),
+    conversations: new Map(),
+    messages: new Map(),
   };
 }
 
@@ -895,6 +905,159 @@ export function createInMemoryCommerceClient(
                       .filter((i) => set.has(i.order_id))
                       .sort((a, b) => a.dish_id.localeCompare(b.dish_id));
                     return { data: rows.map((r) => ({ ...r })), error: null };
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
+
+      if (table === 'conversations') {
+        return {
+          select() {
+            return {
+              eq(col1: string, val1: string) {
+                return {
+                  order() {
+                    return {
+                      async limit(lim: number) {
+                        const rows = [...store.conversations.values()]
+                          .filter((c) => col1 === 'user_id' && c.user_id === val1)
+                          .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+                          .slice(0, lim);
+                        return { data: rows.map((r) => ({ ...r })), error: null };
+                      },
+                    };
+                  },
+                  eq(_c2: string, userId: string) {
+                    return {
+                      async maybeSingle() {
+                        const found = store.conversations.get(val1);
+                        if (!found || found.user_id !== userId) {
+                          return { data: null, error: null };
+                        }
+                        return { data: { ...found }, error: null };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+          insert(row: { user_id: string; title: string }) {
+            return {
+              select() {
+                return {
+                  async single() {
+                    const now = getNow().toISOString();
+                    const created: ConversationDbRow = {
+                      id: randomUUID(),
+                      user_id: row.user_id,
+                      title: row.title,
+                      created_at: now,
+                      updated_at: now,
+                    };
+                    store.conversations.set(created.id, created);
+                    return { data: { ...created }, error: null };
+                  },
+                };
+              },
+            };
+          },
+          update(patch: Partial<ConversationDbRow>) {
+            return {
+              eq(_c1: string, id: string) {
+                return {
+                  eq(_c2: string, userId: string) {
+                    const existing = store.conversations.get(id);
+                    const apply = () => {
+                      if (!existing || existing.user_id !== userId) return null;
+                      Object.assign(existing, patch, { updated_at: getNow().toISOString() });
+                      return { ...existing };
+                    };
+                    return {
+                      then(onFulfilled?: (v: { data: null; error: null }) => unknown) {
+                        apply();
+                        return Promise.resolve({ data: null, error: null }).then(onFulfilled);
+                      },
+                      select() {
+                        return {
+                          async maybeSingle() {
+                            return { data: apply(), error: null };
+                          },
+                        };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+          delete() {
+            return {
+              eq(_c1: string, id: string) {
+                return {
+                  eq(_c2: string, userId: string) {
+                    return {
+                      async select() {
+                        const existing = store.conversations.get(id);
+                        if (!existing || existing.user_id !== userId) {
+                          return { data: [], error: null };
+                        }
+                        store.conversations.delete(id);
+                        for (const [mid, m] of store.messages.entries()) {
+                          if (m.conversation_id === id) store.messages.delete(mid);
+                        }
+                        return { data: [{ id }], error: null };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
+
+      if (table === 'messages') {
+        return {
+          select() {
+            return {
+              eq(_c1: string, convId: string) {
+                return {
+                  order() {
+                    return {
+                      async limit(lim: number) {
+                        const rows = [...store.messages.values()]
+                          .filter((m) => m.conversation_id === convId)
+                          .sort((a, b) => a.created_at.localeCompare(b.created_at))
+                          .slice(0, lim);
+                        return { data: rows.map((r) => ({ ...r })), error: null };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+          insert(row: {
+            conversation_id: string;
+            role: 'user' | 'assistant' | 'tool';
+            content: string;
+            metadata: Record<string, unknown>;
+          }) {
+            return {
+              select() {
+                return {
+                  async single() {
+                    const created: MessageDbRow = {
+                      id: randomUUID(),
+                      ...row,
+                      created_at: getNow().toISOString(),
+                    };
+                    store.messages.set(created.id, created);
+                    return { data: { ...created }, error: null };
                   },
                 };
               },

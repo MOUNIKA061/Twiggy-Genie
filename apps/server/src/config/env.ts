@@ -1,6 +1,9 @@
 import {
   DEFAULT_CONFIRMATION_TTL_SECONDS,
   DEFAULT_EVAL_TOKEN_TTL_HOURS,
+  DEFAULT_GENIE_MAX_OUTPUT_TOKENS,
+  DEFAULT_GENIE_MAX_STEPS,
+  DEFAULT_GENIE_REQUEST_TIMEOUT_MS,
   DEFAULT_HIGH_VALUE_ORDER_THRESHOLD_INR,
   DEFAULT_MCP_TOKEN_TTL_DAYS,
 } from '@twiggy/shared';
@@ -31,6 +34,19 @@ const envSchema = z.object({
 
   GEMINI_API_KEY: optionalString,
   GEMINI_MODEL: optionalString,
+  GENIE_MAX_STEPS: z.coerce.number().int().min(1).max(20).default(DEFAULT_GENIE_MAX_STEPS),
+  GENIE_REQUEST_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(5000)
+    .max(180_000)
+    .default(DEFAULT_GENIE_REQUEST_TIMEOUT_MS),
+  GENIE_MAX_OUTPUT_TOKENS: z.coerce
+    .number()
+    .int()
+    .min(256)
+    .max(8192)
+    .default(DEFAULT_GENIE_MAX_OUTPUT_TOKENS),
 
   CONFIRMATION_TTL_SECONDS: z.coerce
     .number()

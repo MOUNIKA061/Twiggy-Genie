@@ -12,7 +12,7 @@ import { createAnonSupabaseClient } from '../db/supabase.js';
 
 export const SERVICE_NAME = 'twiggy-server';
 export const SERVICE_VERSION = '0.1.0';
-export const CURRENT_PHASE = 'phase-5-mcp-server';
+export const CURRENT_PHASE = 'phase-6-genie-agent';
 
 async function checkSupabaseAuthHealth(
   supabaseUrl: string,
@@ -160,7 +160,8 @@ export function getServiceStatus(env: EnvConfig): StatusResponse {
       authenticationEnabled: isSupabaseConfigured(env),
       commerceApiEnabled: isSupabaseConfigured(env),
       mcpServerEnabled: isSupabaseConfigured(env) && Boolean(env.SUPABASE_SECRET_KEY),
-      genieAgentEnabled: false,
+      genieAgentEnabled:
+        isSupabaseConfigured(env) && Boolean(env.SUPABASE_SECRET_KEY) && isGeminiConfigured(env),
     },
     contracts: {
       mcpEndpoint: MCP_ENDPOINT_PATH,

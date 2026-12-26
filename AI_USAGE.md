@@ -158,3 +158,23 @@ This document records actual AI assistance used during development.
 - External client compatibility (Claude Desktop, Cursor, ChatGPT) has not been manually verified yet.
 - Real PostgreSQL concurrency/rollback tests remain in pgTAP (`supabase/tests/`) and require GitHub Actions because Docker is unavailable locally.
 - High-value order approval requires trusted web app interaction (`POST /api/orders/confirmations/:id/approve-high-value`) and cannot be completed solely through the 8 MCP tools.
+
+## Phase 6 — Genie AI Agent, MCP Integration, Streaming & Safe Ordering (2026-12-26)
+
+### Task Performed
+
+- Installed pinned dependencies in `@twiggy/server`: `ai@7.1.20`, `@ai-sdk/google@4.0.149`, and promoted `@modelcontextprotocol/client@2.6.0` to runtime dependencies (0 vulnerabilities).
+- Added shared Genie Zod v4 schemas and types (`packages/shared/src/schemas/genie.ts`, `packages/shared/src/types/genie.ts`).
+- Implemented conversation repository/service (`conversation.repository.ts`, `conversation.service.ts`) reusing existing `public.conversations` and `public.messages` with zero new migrations.
+- Implemented Genie backend (`apps/server/src/genie/`): `model.ts` (Gemini provider + verified `gemini-2.5-flash` cost table), `systemPrompt.ts` (minimal privacy-safe prompt), `errors.ts`, `stream.ts` (proxy-safe SSE), `mcpClient.ts` (ephemeral user-scoped MCP token delegation with `finally` revocation and SSRF-safe endpoint resolution), `discovery.ts` (dish-level ETA filtering/ranking), `conversationState.ts` (bounded history + recommendation references), `approvalController.ts` (trusted approval state machine + two-step high-value approval outside LLM loop), `toolAdapter.ts` (dynamic MCP discovery excluding `place_order`, loop dedup, shared `cartService` edit helpers), and `agent.ts` (`streamText` + `stepCountIs`).
+- Wired `POST /api/chat`, `GET/PATCH/DELETE /api/conversations`, and `POST /api/conversations/:id/approve`.
+- Built responsive 3-section React Genie UI (`GeniePage.tsx`, `useGenieChat.ts`, `genieApi.ts`, and 7 components under `components/genie/`) with streaming text, expandable tool traces, numbered recommendation cards, explicit Approval Card, and live TanStack Query `CartPanel` synchronization.
+- Added deterministic tests (`genie-discovery.test.ts`, `genie-approval.test.ts`, `genie-chat.test.ts` using `MockLanguageModelV4` against a live ephemeral HTTP `/mcp` server) and extended `inMemoryCommerceDb.ts` with `conversations`/`messages`.
+- Added `docs/GENIE_ARCHITECTURE.md`, `docs/GENIE_SETUP.md`, `docs/GENIE_SAFETY.md`, and updated `README.md`, `ARCHITECTURE.md`, and `AI_USAGE.md`.
+
+### Known Limitations
+
+- Live Gemini smoke tests were **not** executed because `GEMINI_API_KEY` and `GEMINI_MODEL` are empty in `apps/server/.env`.
+- Original external India AI Open Round 2 specification PDF remains unavailable in the repository.
+- Live SSE order-tracking stream is deferred (reliable polling / restart-safe status evaluation remains active).
+- Full 25+ intent evaluation suite (`data/intents.json`) is deferred to the evaluation phase.

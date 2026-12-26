@@ -20,6 +20,9 @@ export const queryKeys = {
   orders: (userId: string) => ['user', userId, 'orders'] as const,
   order: (userId: string, orderId: string) => ['user', userId, 'orders', orderId] as const,
   mcpTokens: (userId: string) => ['user', userId, 'mcpTokens'] as const,
+  conversations: (userId: string) => ['user', userId, 'conversations'] as const,
+  conversation: (userId: string, conversationId: string) =>
+    ['user', userId, 'conversations', conversationId] as const,
 } as const;
 
 export const CATALOG_STALE_TIME_MS = 120_000;

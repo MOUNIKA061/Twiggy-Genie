@@ -47,7 +47,8 @@ flowchart TB
 | `src/services/`     | Core business logic shared by REST and MCP (`system.service.ts` checks real DB read)                                                | Foundation (Phase 1–2)    |
 | `src/repositories/` | PostgreSQL / Supabase data access                                                                                                   | Planned (Phase 3–4)       |
 | `src/mcp/`          | Stateless Streamable HTTP MCP server (`/mcp`), auth, Host/Origin guards, and 8 tools                                                | Implemented (Phase 5)     |
-| `src/agent/`        | Vercel AI SDK + Gemini orchestration                                                                                                | Planned (Phase 6)         |
+| `src/genie/`        | Vercel AI SDK + Gemini orchestration, ephemeral MCP client, discovery ranking, and trusted approval controller                      | Implemented (Phase 6)     |
+| `src/agent/`        | Legacy placeholder directory superseded by `src/genie/`                                                                             | Superseded                |
 | `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks                                                               | Planned (Phase 4)         |
 | `src/simulator/`    | Simulated order lifecycle progression                                                                                               | Planned (Phase 4)         |
 

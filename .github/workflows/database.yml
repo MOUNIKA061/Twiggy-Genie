@@ -18,11 +18,21 @@ concurrency:
   group: database-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CI_SUPABASE_PROJECT_ID: Twiggy_AI_CI_${{ github.run_id }}_${{ github.run_attempt }}
+  CI_API_PORT: 55321
+  CI_DB_PORT: 55322
+  CI_SHADOW_PORT: 55320
+  CI_STUDIO_PORT: 55323
+  CI_SMTP_PORT: 55324
+  CI_ANALYTICS_PORT: 55327
+  CI_POOLER_PORT: 55329
+
 jobs:
   validate-database:
     name: Local Supabase Migrations, Seed & pgTAP
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -40,14 +50,109 @@ jobs:
       - name: Validate dataset locally
         run: npm run db:seed:validate
 
-      - name: Start isolated local Supabase stack
-        run: npx supabase start
+      - name: Preflight diagnostics (ports and Docker containers)
+        run: |
+          echo "=== Listening TCP sockets on default (54320-54329) & CI (55320-55329) ports ==="
+          ss -tulpn 2>/dev/null | grep -E ':(5432[0-9]|5532[0-9])\b' || echo "No listeners found on 54320-54329 or 55320-55329."
+          echo "=== Existing Docker containers (read-only inspection) ==="
+          docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' || true
+
+      - name: Configure isolated CI project_id and ports (runner checkout only)
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const filePath = 'supabase/config.jsonc';
+          let content = fs.readFileSync(filePath, 'utf8');
+
+          const replaceRequired = (pattern, replacement, label) => {
+            if (!pattern.test(content)) {
+              throw new Error(`Could not locate ${label} in ${filePath}`);
+            }
+            content = content.replace(pattern, replacement);
+          };
+
+          replaceRequired(
+            /(^ {2}"project_id"\s*:\s*)"[^"]+"/m,
+            `$1"${process.env.CI_SUPABASE_PROJECT_ID}"`,
+            'project_id',
+          );
+          replaceRequired(
+            /(^ {2}"api"\s*:\s*\{[\s\S]*?^ {4}"port"\s*:\s*)\d+/m,
+            `$1${process.env.CI_API_PORT}`,
+            'api.port',
+          );
+          replaceRequired(
+            /(^ {2}"db"\s*:\s*\{[\s\S]*?^ {4}"port"\s*:\s*)\d+/m,
+            `$1${process.env.CI_DB_PORT}`,
+            'db.port',
+          );
+          replaceRequired(
+            /(^ {4}"shadow_port"\s*:\s*)\d+/m,
+            `$1${process.env.CI_SHADOW_PORT}`,
+            'db.shadow_port',
+          );
+          replaceRequired(
+            /(^ {4}"pooler"\s*:\s*\{[\s\S]*?^ {6}"port"\s*:\s*)\d+/m,
+            `$1${process.env.CI_POOLER_PORT}`,
+            'db.pooler.port',
+          );
+          replaceRequired(
+            /(^ {2}"studio"\s*:\s*\{[\s\S]*?^ {4}"port"\s*:\s*)\d+/m,
+            `$1${process.env.CI_STUDIO_PORT}`,
+            'studio.port',
+          );
+          replaceRequired(
+            /(^ {2}"local_smtp"\s*:\s*\{[\s\S]*?^ {4}"port"\s*:\s*)\d+/m,
+            `$1${process.env.CI_SMTP_PORT}`,
+            'local_smtp.port',
+          );
+          replaceRequired(
+            /(^ {2}"analytics"\s*:\s*\{[\s\S]*?^ {4}"port"\s*:\s*)\d+/m,
+            `$1${process.env.CI_ANALYTICS_PORT}`,
+            'analytics.port',
+          );
+
+          fs.writeFileSync(filePath, content, 'utf8');
+          console.log(`Configured isolated CI Supabase stack: project_id=${process.env.CI_SUPABASE_PROJECT_ID}, api=${process.env.CI_API_PORT}, db=${process.env.CI_DB_PORT}`);
+          EOF
+
+      - name: Start isolated local Supabase stack (with bounded retry/backoff)
+        run: |
+          set -euo pipefail
+          # Exclude optional services unused by migration/seed/pgTAP tests to reduce
+          # ECR image pulls and transient rate-limit failures. Keeps postgres, gotrue,
+          # kong, and postgrest enabled for full Auth schema, RLS, and Data API testing.
+          EXCLUDES="realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor"
+          MAX_ATTEMPTS=3
+          DELAY_SECONDS=15
+
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            echo "Attempt ${attempt}/${MAX_ATTEMPTS}: starting isolated Supabase stack (${CI_SUPABASE_PROJECT_ID})..."
+            if npx supabase start --exclude "$EXCLUDES"; then
+              echo "Supabase stack started successfully on attempt ${attempt}."
+              exit 0
+            fi
+
+            echo "WARN: supabase start failed on attempt ${attempt}."
+            if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+              echo "Cleaning up ONLY project-scoped containers (${CI_SUPABASE_PROJECT_ID}) before retry..."
+              npx supabase stop --no-backup --project-id "$CI_SUPABASE_PROJECT_ID" || true
+              echo "Waiting ${DELAY_SECONDS}s before retry..."
+              sleep "$DELAY_SECONDS"
+              DELAY_SECONDS=$((DELAY_SECONDS * 2))
+            fi
+          done
+
+          echo "ERROR: Isolated Supabase stack failed to start after ${MAX_ATTEMPTS} attempts."
+          docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' || true
+          exit 1
 
       - name: Apply migrations to isolated local database
         run: npx supabase migration up
 
       - name: Seed catalogue data twice (idempotency check) and verify counts
         run: |
+          set -euo pipefail
           STATUS_JSON="$(npx supabase status -o json)"
           SUPABASE_URL="$(node -e "const s = JSON.parse(process.argv[1]); const v = s.API_URL || s['api.url'] || s.api?.url || ''; process.stdout.write(v);" "$STATUS_JSON")"
           SUPABASE_SECRET_KEY="$(node -e "const s = JSON.parse(process.argv[1]); const v = s.SECRET_KEY || s.SERVICE_ROLE_KEY || s['auth.secret_key'] || s['auth.service_role_key'] || s.auth?.secret_key || s.auth?.service_role_key || ''; process.stdout.write(v);" "$STATUS_JSON")"
@@ -55,6 +160,7 @@ jobs:
             echo "ERROR: Could not extract local Supabase URL or secret key from supabase status -o json"
             exit 1
           fi
+          echo "Using isolated local API URL: ${SUPABASE_URL}"
           echo "::add-mask::$SUPABASE_SECRET_KEY"
           export SUPABASE_URL SUPABASE_SECRET_KEY
           npm run db:seed
@@ -64,6 +170,6 @@ jobs:
       - name: Run pgTAP schema, RLS, and isolation tests
         run: npx supabase test db
 
-      - name: Stop local Supabase stack
+      - name: Stop isolated local Supabase stack
         if: always()
-        run: npx supabase stop --no-backup
+        run: npx supabase stop --no-backup --project-id "$CI_SUPABASE_PROJECT_ID" || true

@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 5 — Remote Streamable HTTP MCP Server, Authentication & Tool Integration (Local Implementation Complete).** Stateless Streamable HTTP MCP endpoint (`/mcp`) built with `@modelcontextprotocol/server@2.6.0` and `@modelcontextprotocol/node@2.1.3`, exposing all 8 Twiggy tools backed directly by the shared commerce services, bearer-token authentication (`public.mcp_tokens`), Host/Origin guards, prompt-injection data isolation, and high-value approval protection. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md) and [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md). Genie AI agent (Gemini) remains deferred to Phase 6.
+> **Current status:** **Phase 6 — Genie AI Agent, MCP Integration, Streaming & Safe Ordering (Local Implementation Complete; live Gemini smoke tests pending `GEMINI_API_KEY`).** Natural-language Genie assistant built with Vercel AI SDK (`ai@7.1.20`), `@ai-sdk/google@4.0.149`, and `@modelcontextprotocol/client@2.6.0` connected to the verified `/mcp` server via ephemeral per-turn user-scoped tokens, SSE streaming (`/api/chat`), conversation persistence, dish-level ETA ranking, trusted Approval Card state machine (`POST /api/conversations/:id/approve`), and live TanStack Query cart synchronization. See [docs/GENIE_ARCHITECTURE.md](docs/GENIE_ARCHITECTURE.md), [docs/GENIE_SETUP.md](docs/GENIE_SETUP.md), and [docs/GENIE_SAFETY.md](docs/GENIE_SAFETY.md).
 
 ## Technology Stack
 
@@ -159,6 +159,9 @@ Response: `{"token":"twg_mcp_..."}`
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — Phase 4.1 latency analysis, timing instrumentation, optimistic cart queue, cache keys, and benchmark guide
 - [docs/MCP_SETUP.md](docs/MCP_SETUP.md) — Phase 5 remote Streamable HTTP MCP architecture, auth, hardening, Inspector guide, and requirements mapping
 - [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) — Exact MCP tool schemas, service mapping, high-value approval boundary, and error codes
+- [docs/GENIE_ARCHITECTURE.md](docs/GENIE_ARCHITECTURE.md) — Phase 6 Genie agent architecture, credential delegation, SSE protocol, and discovery ranking
+- [docs/GENIE_SETUP.md](docs/GENIE_SETUP.md) — Gemini configuration, local run guide, and live smoke-test checklist
+- [docs/GENIE_SAFETY.md](docs/GENIE_SAFETY.md) — Trusted approval state machine, high-value double approval, and prompt-injection boundaries
 - [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during development
 
 ## Planned Deployment (Not Active in Phase 1)

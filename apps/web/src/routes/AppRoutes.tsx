@@ -3,6 +3,7 @@ import { ProtectedRoute } from '../components/ProtectedRoute.js';
 import { AppLayout } from '../layouts/AppLayout.js';
 import { DevelopersPage } from '../pages/DevelopersPage.js';
 import { ForgotPasswordPage } from '../pages/ForgotPasswordPage.js';
+import { GeniePage } from '../pages/GeniePage.js';
 import { HomePage } from '../pages/HomePage.js';
 import { LoginPage } from '../pages/LoginPage.js';
 import { OnboardingPage } from '../pages/OnboardingPage.js';
@@ -61,12 +62,7 @@ export function AppRoutes() {
           path="genie"
           element={
             <ProtectedRoute>
-              <PlaceholderPage
-                title="Twiggy Genie Assistant"
-                route="/genie"
-                phase="Planned · Phase 5 (MCP & Agent)"
-                description="Streaming conversational food ordering powered by Gemini and the Twiggy MCP server with explicit confirmation before placing orders."
-              />
+              <GeniePage />
             </ProtectedRoute>
           }
         />
@@ -74,12 +70,7 @@ export function AppRoutes() {
           path="genie/:chatId"
           element={
             <ProtectedRoute>
-              <PlaceholderPage
-                title="Genie Conversation"
-                route="/genie/:chatId"
-                phase="Planned · Phase 5 (MCP & Agent)"
-                description="Persistent multi-turn conversation view with visible tool calls and live cart previews."
-              />
+              <GeniePage />
             </ProtectedRoute>
           }
         />

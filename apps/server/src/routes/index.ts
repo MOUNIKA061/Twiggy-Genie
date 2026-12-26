@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { API_PATHS, COMMERCE_API_PATHS } from '@twiggy/shared';
+import { API_PATHS, COMMERCE_API_PATHS, GENIE_API_PATHS } from '@twiggy/shared';
 import { Router } from 'express';
 import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
@@ -19,6 +19,8 @@ import { createRateLimiter } from '../middleware/rateLimit.js';
 import type { McpTokenVerifier } from '../mcp/auth.js';
 import { createMcpRouter } from '../mcp/transport.js';
 import type { EvalUserProvisioner } from '../services/evalAuth.service.js';
+import { createChatRouter, type GenieRouteDeps } from './chat.routes.js';
+import { createConversationRouter } from './conversation.routes.js';
 
 export interface RouteDependencies {
   verifyJwt?: SupabaseJwtVerifier;
@@ -28,6 +30,7 @@ export interface RouteDependencies {
   getEvalProvisioner?: (adminClient: SupabaseClient) => EvalUserProvisioner;
   verifyMcpToken?: McpTokenVerifier;
   now?: () => Date;
+  genie?: GenieRouteDeps;
 }
 
 export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependencies = {}): Router {
@@ -131,6 +134,18 @@ export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependen
       ...(deps.verifyMcpToken ? { verifyToken: deps.verifyMcpToken } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     }),
+  );
+
+  // Authenticated Genie AI chat (SSE) & conversation management
+  const genieDeps: GenieRouteDeps = {
+    ...(deps.getAdminClient ? { getAdminClient: deps.getAdminClient } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.genie ?? {}),
+  };
+  router.use(GENIE_API_PATHS.chat, createChatRouter(env, logger, requireAuth, genieDeps));
+  router.use(
+    GENIE_API_PATHS.conversations,
+    createConversationRouter(env, logger, requireAuth, genieDeps),
   );
 
   return router;
