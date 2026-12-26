@@ -8,9 +8,11 @@ import { Alert, Input, Label, Select } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
 import { createMcpTokenApi, listMcpTokensApi, revokeMcpTokenApi } from '../lib/api.js';
 import { frontendEnv } from '../lib/env.js';
+import { MCP_TOKENS_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 
 export function DevelopersPage() {
-  const { accessToken } = useAuth();
+  const { user, accessToken } = useAuth();
+  const userId = user?.id ?? '';
   const queryClient = useQueryClient();
 
   const [label, setLabel] = useState('');
@@ -20,9 +22,10 @@ export function DevelopersPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const tokensQuery = useQuery({
-    queryKey: ['mcp', 'tokens'],
+    queryKey: queryKeys.mcpTokens(userId),
     queryFn: () => listMcpTokensApi(accessToken ?? ''),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken && userId),
+    staleTime: MCP_TOKENS_STALE_TIME_MS,
   });
 
   const createMutation = useMutation({
@@ -33,7 +36,9 @@ export function DevelopersPage() {
       setCopied(false);
       setLabel('');
       setFormError(null);
-      void queryClient.invalidateQueries({ queryKey: ['mcp', 'tokens'] });
+      if (userId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.mcpTokens(userId) });
+      }
     },
     onError: (err) => {
       setFormError(err instanceof Error ? err.message : 'Failed to create token.');
@@ -43,7 +48,9 @@ export function DevelopersPage() {
   const revokeMutation = useMutation({
     mutationFn: (tokenId: string) => revokeMcpTokenApi(accessToken ?? '', tokenId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['mcp', 'tokens'] });
+      if (userId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.mcpTokens(userId) });
+      }
     },
   });
 

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OrderStatus } from '@twiggy/shared';
+import { measureDbCall } from '../utils/requestTiming.js';
 
 export interface CartDbRow {
   id: string;
@@ -65,16 +66,27 @@ export interface OrderItemDbRow {
   created_at: string;
 }
 
+const CART_COLUMNS = 'id, user_id, restaurant_id, status, version, created_at, updated_at';
+const CART_ITEM_COLUMNS = 'id, cart_id, restaurant_id, dish_id, quantity, created_at, updated_at';
+const CONFIRMATION_COLUMNS =
+  'id, user_id, cart_id, cart_version, approved_total_paise, checkout_snapshot, snapshot_hash, requires_high_value_approval, high_value_approved, created_at, expires_at, used_at, revoked_at';
+const ORDER_COLUMNS =
+  'id, user_id, restaurant_id, confirmation_id, status, subtotal_paise, delivery_fee_paise, discount_paise, total_paise, delivery_address_snapshot, estimated_delivery_minutes, cancellation_reason, cancelled_at, created_at, updated_at';
+const ORDER_ITEM_COLUMNS =
+  'id, order_id, dish_id, dish_name_snapshot, unit_price_paise, quantity, created_at';
+
 export async function findActiveCartByUser(
   adminClient: SupabaseClient,
   userId: string,
 ): Promise<CartDbRow | null> {
-  const { data, error } = await adminClient
-    .from('carts')
-    .select('id, user_id, restaurant_id, status, version, created_at, updated_at')
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .maybeSingle();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('carts')
+      .select(CART_COLUMNS)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .maybeSingle(),
+  );
 
   if (error) throw error;
   return data as CartDbRow | null;
@@ -89,11 +101,13 @@ export async function createActiveCart(
   userId: string,
   restaurantId: string,
 ): Promise<CartDbRow> {
-  const { data, error } = await adminClient
-    .from('carts')
-    .insert({ user_id: userId, restaurant_id: restaurantId, status: 'active' })
-    .select('id, user_id, restaurant_id, status, version, created_at, updated_at')
-    .single();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('carts')
+      .insert({ user_id: userId, restaurant_id: restaurantId, status: 'active' })
+      .select(CART_COLUMNS)
+      .single(),
+  );
 
   if (!error && data) {
     return data as CartDbRow;
@@ -111,11 +125,13 @@ export async function listCartItems(
   adminClient: SupabaseClient,
   cartId: string,
 ): Promise<CartItemDbRow[]> {
-  const { data, error } = await adminClient
-    .from('cart_items')
-    .select('id, cart_id, restaurant_id, dish_id, quantity, created_at, updated_at')
-    .eq('cart_id', cartId)
-    .order('dish_id', { ascending: true });
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('cart_items')
+      .select(CART_ITEM_COLUMNS)
+      .eq('cart_id', cartId)
+      .order('dish_id', { ascending: true }),
+  );
 
   if (error) throw error;
   return (data ?? []) as CartItemDbRow[];
@@ -126,12 +142,14 @@ export async function findCartItemByDish(
   cartId: string,
   dishId: string,
 ): Promise<CartItemDbRow | null> {
-  const { data, error } = await adminClient
-    .from('cart_items')
-    .select('id, cart_id, restaurant_id, dish_id, quantity, created_at, updated_at')
-    .eq('cart_id', cartId)
-    .eq('dish_id', dishId)
-    .maybeSingle();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('cart_items')
+      .select(CART_ITEM_COLUMNS)
+      .eq('cart_id', cartId)
+      .eq('dish_id', dishId)
+      .maybeSingle(),
+  );
 
   if (error) throw error;
   return data as CartItemDbRow | null;
@@ -141,11 +159,9 @@ export async function insertCartItem(
   adminClient: SupabaseClient,
   input: { cart_id: string; restaurant_id: string; dish_id: string; quantity: number },
 ): Promise<CartItemDbRow> {
-  const { data, error } = await adminClient
-    .from('cart_items')
-    .insert(input)
-    .select('id, cart_id, restaurant_id, dish_id, quantity, created_at, updated_at')
-    .single();
+  const { data, error } = await measureDbCall(() =>
+    adminClient.from('cart_items').insert(input).select(CART_ITEM_COLUMNS).single(),
+  );
 
   if (error) throw error;
   return data as CartItemDbRow;
@@ -156,12 +172,14 @@ export async function updateCartItemQuantity(
   cartItemId: string,
   quantity: number,
 ): Promise<CartItemDbRow> {
-  const { data, error } = await adminClient
-    .from('cart_items')
-    .update({ quantity })
-    .eq('id', cartItemId)
-    .select('id, cart_id, restaurant_id, dish_id, quantity, created_at, updated_at')
-    .single();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('cart_items')
+      .update({ quantity })
+      .eq('id', cartItemId)
+      .select(CART_ITEM_COLUMNS)
+      .single(),
+  );
 
   if (error) throw error;
   return data as CartItemDbRow;
@@ -172,12 +190,14 @@ export async function deleteCartItem(
   cartId: string,
   dishId: string,
 ): Promise<boolean> {
-  const { data, error } = await adminClient
-    .from('cart_items')
-    .delete()
-    .eq('cart_id', cartId)
-    .eq('dish_id', dishId)
-    .select('id');
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('cart_items')
+      .delete()
+      .eq('cart_id', cartId)
+      .eq('dish_id', dishId)
+      .select('id'),
+  );
 
   if (error) throw error;
   return (data ?? []).length > 0;
@@ -188,14 +208,18 @@ export async function clearAndAbandonCart(
   cartId: string,
   userId: string,
 ): Promise<void> {
-  const { error: delError } = await adminClient.from('cart_items').delete().eq('cart_id', cartId);
+  const { error: delError } = await measureDbCall(() =>
+    adminClient.from('cart_items').delete().eq('cart_id', cartId),
+  );
   if (delError) throw delError;
 
-  const { error: updError } = await adminClient
-    .from('carts')
-    .update({ status: 'abandoned' })
-    .eq('id', cartId)
-    .eq('user_id', userId);
+  const { error: updError } = await measureDbCall(() =>
+    adminClient
+      .from('carts')
+      .update({ status: 'abandoned' })
+      .eq('id', cartId)
+      .eq('user_id', userId),
+  );
   if (updError) throw updError;
 }
 
@@ -204,13 +228,15 @@ export async function revokeActiveConfirmationsForCart(
   cartId: string,
   userId: string,
 ): Promise<void> {
-  const { error } = await adminClient
-    .from('confirmations')
-    .update({ revoked_at: new Date().toISOString() })
-    .eq('cart_id', cartId)
-    .eq('user_id', userId)
-    .is('used_at', null)
-    .is('revoked_at', null);
+  const { error } = await measureDbCall(() =>
+    adminClient
+      .from('confirmations')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('cart_id', cartId)
+      .eq('user_id', userId)
+      .is('used_at', null)
+      .is('revoked_at', null),
+  );
 
   if (error) throw error;
 }
@@ -228,14 +254,16 @@ export async function insertConfirmation(
     expires_at: string;
   },
 ): Promise<ConfirmationDbRow> {
-  const { data, error } = await adminClient
-    .from('confirmations')
-    .insert({
-      ...input,
-      high_value_approved: false,
-    })
-    .select('*')
-    .single();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('confirmations')
+      .insert({
+        ...input,
+        high_value_approved: false,
+      })
+      .select(CONFIRMATION_COLUMNS)
+      .single(),
+  );
 
   if (error) throw error;
   return data as ConfirmationDbRow;
@@ -245,11 +273,13 @@ export async function findConfirmationById(
   adminClient: SupabaseClient,
   confirmationId: string,
 ): Promise<ConfirmationDbRow | null> {
-  const { data, error } = await adminClient
-    .from('confirmations')
-    .select('*')
-    .eq('id', confirmationId)
-    .maybeSingle();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('confirmations')
+      .select(CONFIRMATION_COLUMNS)
+      .eq('id', confirmationId)
+      .maybeSingle(),
+  );
 
   if (error) throw error;
   return data as ConfirmationDbRow | null;
@@ -260,15 +290,17 @@ export async function markHighValueApproved(
   confirmationId: string,
   userId: string,
 ): Promise<ConfirmationDbRow> {
-  const { data, error } = await adminClient
-    .from('confirmations')
-    .update({ high_value_approved: true })
-    .eq('id', confirmationId)
-    .eq('user_id', userId)
-    .is('used_at', null)
-    .is('revoked_at', null)
-    .select('*')
-    .single();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('confirmations')
+      .update({ high_value_approved: true })
+      .eq('id', confirmationId)
+      .eq('user_id', userId)
+      .is('used_at', null)
+      .is('revoked_at', null)
+      .select(CONFIRMATION_COLUMNS)
+      .single(),
+  );
 
   if (error) throw error;
   return data as ConfirmationDbRow;
@@ -278,11 +310,13 @@ export async function listOrdersByUser(
   adminClient: SupabaseClient,
   userId: string,
 ): Promise<OrderDbRow[]> {
-  const { data, error } = await adminClient
-    .from('orders')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('orders')
+      .select(ORDER_COLUMNS)
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }),
+  );
 
   if (error) throw error;
   return (data ?? []) as OrderDbRow[];
@@ -293,12 +327,14 @@ export async function findOrderByIdAndUser(
   orderId: string,
   userId: string,
 ): Promise<OrderDbRow | null> {
-  const { data, error } = await adminClient
-    .from('orders')
-    .select('*')
-    .eq('id', orderId)
-    .eq('user_id', userId)
-    .maybeSingle();
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('orders')
+      .select(ORDER_COLUMNS)
+      .eq('id', orderId)
+      .eq('user_id', userId)
+      .maybeSingle(),
+  );
 
   if (error) throw error;
   return data as OrderDbRow | null;
@@ -309,11 +345,13 @@ export async function listOrderItemsByOrderIds(
   orderIds: ReadonlyArray<string>,
 ): Promise<OrderItemDbRow[]> {
   if (orderIds.length === 0) return [];
-  const { data, error } = await adminClient
-    .from('order_items')
-    .select('*')
-    .in('order_id', [...orderIds])
-    .order('dish_id', { ascending: true });
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('order_items')
+      .select(ORDER_ITEM_COLUMNS)
+      .in('order_id', [...orderIds])
+      .order('dish_id', { ascending: true }),
+  );
 
   if (error) throw error;
   return (data ?? []) as OrderItemDbRow[];
@@ -325,12 +363,14 @@ export async function advanceOrderStatusStep(
   fromStatus: OrderStatus,
   toStatus: OrderStatus,
 ): Promise<boolean> {
-  const { data, error } = await adminClient
-    .from('orders')
-    .update({ status: toStatus })
-    .eq('id', orderId)
-    .eq('status', fromStatus)
-    .select('id');
+  const { data, error } = await measureDbCall(() =>
+    adminClient
+      .from('orders')
+      .update({ status: toStatus })
+      .eq('id', orderId)
+      .eq('status', fromStatus)
+      .select('id'),
+  );
 
   if (error) return false;
   return (data ?? []).length > 0;

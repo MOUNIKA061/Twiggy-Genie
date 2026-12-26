@@ -4,6 +4,7 @@ import { isSupabaseConfigured, type EnvConfig } from '../config/env.js';
 import { createAnonSupabaseClient, createUserSupabaseClient } from '../db/supabase.js';
 import type { AuthenticatedUser } from '../types/auth.js';
 import { AppError } from '../utils/errors.js';
+import { measureAuthCall } from '../utils/requestTiming.js';
 
 export interface VerifiedJwtResult {
   user: AuthenticatedUser;
@@ -68,7 +69,7 @@ export function createSupabaseJwtVerifier(env: EnvConfig): SupabaseJwtVerifier {
     const anonClient = createAnonSupabaseClient(env);
     let result;
     try {
-      result = await anonClient.auth.getUser(accessToken);
+      result = await measureAuthCall(() => anonClient.auth.getUser(accessToken));
     } catch {
       throw new AppError({
         statusCode: 503,

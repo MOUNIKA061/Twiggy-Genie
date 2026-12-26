@@ -9,10 +9,21 @@ interface SyntaxErrorWithStatus extends SyntaxError {
   type?: string;
 }
 
+interface DatabaseLikeError {
+  code?: string;
+  message?: string;
+}
+
 function isMalformedJsonError(err: unknown): err is SyntaxErrorWithStatus {
   if (!(err instanceof SyntaxError)) return false;
   const candidate = err as SyntaxErrorWithStatus;
   return candidate.status === 400 && candidate.type === 'entity.parse.failed';
+}
+
+function getDatabaseErrorCode(err: unknown): string | undefined {
+  if (typeof err !== 'object' || err === null || !('code' in err)) return undefined;
+  const code = (err as DatabaseLikeError).code;
+  return typeof code === 'string' && code.length > 0 ? code : undefined;
 }
 
 export function createErrorHandler(logger: Logger) {
@@ -67,6 +78,58 @@ export function createErrorHandler(logger: Logger) {
         buildErrorResponse({
           code: 'PAYLOAD_TOO_LARGE',
           message: 'Request body exceeds the allowed size limit',
+          requestId,
+        }),
+      );
+      return;
+    }
+
+    const dbCode = getDatabaseErrorCode(err);
+    if (dbCode && (dbCode.startsWith('PGRST') || /^[0-9A-Z]{5}$/.test(dbCode))) {
+      // Log sanitized DB error code only — never leak raw SQL, tokens, or secrets to clients.
+      logger.error(
+        { requestId, dbCode, path: req.path, method: req.method },
+        'Database request error',
+      );
+
+      if (dbCode === 'PGRST202' || dbCode === '42883') {
+        res.status(503).json(
+          buildErrorResponse({
+            code: 'DATABASE_MIGRATION_MISSING',
+            message:
+              'A required database function is missing. Ensure all SQL migrations are applied.',
+            requestId,
+          }),
+        );
+        return;
+      }
+
+      if (dbCode === '23505') {
+        res.status(409).json(
+          buildErrorResponse({
+            code: 'RESOURCE_CONFLICT',
+            message: 'A conflicting record already exists',
+            requestId,
+          }),
+        );
+        return;
+      }
+
+      if (dbCode === '22P02') {
+        res.status(400).json(
+          buildErrorResponse({
+            code: 'INVALID_IDENTIFIER',
+            message: 'One or more supplied identifiers have an invalid format',
+            requestId,
+          }),
+        );
+        return;
+      }
+
+      res.status(500).json(
+        buildErrorResponse({
+          code: 'DATABASE_ERROR',
+          message: 'A database error occurred while processing the request',
           requestId,
         }),
       );

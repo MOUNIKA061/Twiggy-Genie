@@ -7,7 +7,9 @@ import { AppRoutes } from './routes/AppRoutes.js';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 10_000,
+      staleTime: 15_000,
+      gcTime: 5 * 60_000,
+      retry: 1,
       refetchOnWindowFocus: false,
     },
   },

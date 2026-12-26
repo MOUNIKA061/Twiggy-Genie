@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Allergen, City, Diet, ProfileDbRow } from '@twiggy/shared';
+import { measureDbCall } from '../utils/requestTiming.js';
 
 const PROFILE_SELECT_COLUMNS =
   'user_id, display_name, city, diet, allergens, default_budget_paise, address, latitude, longitude, is_eval_user, created_at, updated_at';
@@ -27,11 +28,9 @@ export async function findProfileByUserId(
   client: SupabaseClient,
   userId: string,
 ): Promise<ProfileDbRow | null> {
-  const { data, error } = await client
-    .from('profiles')
-    .select(PROFILE_SELECT_COLUMNS)
-    .eq('user_id', userId)
-    .maybeSingle();
+  const { data, error } = await measureDbCall(() =>
+    client.from('profiles').select(PROFILE_SELECT_COLUMNS).eq('user_id', userId).maybeSingle(),
+  );
 
   if (error) {
     throw error;

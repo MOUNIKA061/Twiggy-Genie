@@ -8,29 +8,29 @@ import { Card, CardContent } from '../components/ui/Card.js';
 import { Alert, Input, Select } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
 import { fetchRestaurants } from '../lib/commerceApi.js';
+import { CATALOG_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 
 export function RestaurantsPage() {
-  const { accessToken, profile } = useAuth();
+  const { user, accessToken, profile } = useAuth();
   const [city, setCity] = useState(profile?.city ?? '');
   const [cuisine, setCuisine] = useState('');
   const [diet, setDiet] = useState('');
   const [q, setQ] = useState('');
   const [openNow, setOpenNow] = useState('');
 
+  const filters = {
+    city: city || undefined,
+    cuisine: cuisine || undefined,
+    diet: diet || undefined,
+    q: q || undefined,
+    open_now: openNow || undefined,
+    limit: '40',
+  };
+
   const restaurantsQuery = useQuery({
-    queryKey: ['commerce', 'restaurants', { city, cuisine, diet, q, openNow }],
-    queryFn: () =>
-      fetchRestaurants(
-        {
-          city: city || undefined,
-          cuisine: cuisine || undefined,
-          diet: diet || undefined,
-          q: q || undefined,
-          open_now: openNow || undefined,
-          limit: '40',
-        },
-        accessToken,
-      ),
+    queryKey: queryKeys.restaurants(filters, user?.id ?? null),
+    queryFn: () => fetchRestaurants(filters, accessToken),
+    staleTime: CATALOG_STALE_TIME_MS,
   });
 
   return (
@@ -100,7 +100,18 @@ export function RestaurantsPage() {
       </Card>
 
       {restaurantsQuery.isPending ? (
-        <p className="text-sm text-stone-600">Loading restaurants…</p>
+        <div
+          className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"
+          aria-busy="true"
+          aria-label="Loading restaurants"
+        >
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="h-28 animate-pulse rounded-xl bg-stone-100 motion-reduce:animate-none"
+            />
+          ))}
+        </div>
       ) : restaurantsQuery.isError ? (
         <Alert variant="error">
           {restaurantsQuery.error instanceof Error

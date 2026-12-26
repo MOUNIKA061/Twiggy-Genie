@@ -36,20 +36,20 @@ flowchart TB
 
 ## 3. Backend Module Responsibilities (`apps/server`)
 
-| Folder              | Responsibility                                                                       | Status                 |
-| ------------------- | ------------------------------------------------------------------------------------ | ---------------------- |
-| `src/config/`       | Zod-validated environment configuration & readiness flags                            | Implemented (Phase 1)  |
-| `src/db/`           | User-scoped, anon, and server-only privileged Supabase clients (`supabase.ts`)       | Implemented (Phase 2)  |
-| `src/middleware/`   | Request IDs, Pino HTTP logging, rate limiting, 404, centralized error handling       | Implemented (Phase 1)  |
-| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders          | Implemented (Phase 1)  |
-| `src/routes/`       | Express route registration (`/health`, `/ready`, `/api/v1/status`)                   | Implemented (Phase 1)  |
-| `src/controllers/`  | Thin HTTP request/response adapters                                                  | Implemented (Phase 1)  |
-| `src/services/`     | Core business logic shared by REST and MCP (`system.service.ts` checks real DB read) | Foundation (Phase 1–2) |
-| `src/repositories/` | PostgreSQL / Supabase data access                                                    | Planned (Phase 3–4)    |
-| `src/mcp/tools/`    | Streamable HTTP MCP server & 8 tools                                                 | Planned (Phase 5)      |
-| `src/agent/`        | Vercel AI SDK + Gemini orchestration                                                 | Planned (Phase 5)      |
-| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks                | Planned (Phase 4)      |
-| `src/simulator/`    | Simulated order lifecycle progression                                                | Planned (Phase 4)      |
+| Folder              | Responsibility                                                                                                                      | Status                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `src/config/`       | Zod-validated environment configuration & readiness flags                                                                           | Implemented (Phase 1)     |
+| `src/db/`           | User-scoped, anon, and server-only privileged Supabase clients (`supabase.ts`)                                                      | Implemented (Phase 2)     |
+| `src/middleware/`   | Request IDs, Pino HTTP logging, `AsyncLocalStorage` timing (`Server-Timing` in dev), rate limiting, 404, centralized error handling | Implemented (Phase 1–4.1) |
+| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders                                                         | Implemented (Phase 1)     |
+| `src/routes/`       | Express route registration (`/health`, `/ready`, `/api/v1/status`)                                                                  | Implemented (Phase 1)     |
+| `src/controllers/`  | Thin HTTP request/response adapters                                                                                                 | Implemented (Phase 1)     |
+| `src/services/`     | Core business logic shared by REST and MCP (`system.service.ts` checks real DB read)                                                | Foundation (Phase 1–2)    |
+| `src/repositories/` | PostgreSQL / Supabase data access                                                                                                   | Planned (Phase 3–4)       |
+| `src/mcp/tools/`    | Streamable HTTP MCP server & 8 tools                                                                                                | Planned (Phase 5)         |
+| `src/agent/`        | Vercel AI SDK + Gemini orchestration                                                                                                | Planned (Phase 5)         |
+| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks                                                               | Planned (Phase 4)         |
+| `src/simulator/`    | Simulated order lifecycle progression                                                                                               | Planned (Phase 4)         |
 
 Separating `createApp()` (`src/app.ts`) from `server.listen()` (`src/index.ts`) lets Supertest run full HTTP integration tests without binding to a network port.
 

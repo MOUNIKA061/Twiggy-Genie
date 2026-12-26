@@ -6,6 +6,7 @@ import { Card, CardContent } from '../components/ui/Card.js';
 import { Alert } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
 import { fetchOrders } from '../lib/commerceApi.js';
+import { ORDERS_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 
 function orderStatusVariant(status: string) {
   if (status === 'DELIVERED') return 'success';
@@ -14,11 +15,13 @@ function orderStatusVariant(status: string) {
 }
 
 export function OrdersPage() {
-  const { accessToken } = useAuth();
+  const { user, accessToken } = useAuth();
+  const userId = user?.id ?? '';
   const ordersQuery = useQuery({
-    queryKey: ['commerce', 'orders'],
+    queryKey: queryKeys.orders(userId),
     queryFn: () => fetchOrders(accessToken ?? ''),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken && userId),
+    staleTime: ORDERS_STALE_TIME_MS,
     refetchInterval: 10_000,
   });
 

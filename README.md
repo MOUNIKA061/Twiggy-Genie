@@ -156,7 +156,8 @@ Response: `{"token":"twg_mcp_..."}`
 - [docs/DOCKER_SETUP.md](docs/DOCKER_SETUP.md) — Container architecture, multi-stage builds, ports, and Docker CI
 - [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md) — Brevo Custom SMTP setup, branded templates, redirect URLs, and troubleshooting
 - [docs/COMMERCE_API.md](docs/COMMERCE_API.md) — Phase 4 commerce endpoints, guardrails, atomic checkout, ETA, and Phase 5 MCP tool mapping
-- [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during Phase 1
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — Phase 4.1 latency analysis, timing instrumentation, optimistic cart queue, cache keys, and benchmark guide
+- [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during development
 
 ## Planned Deployment (Not Active in Phase 1)
 

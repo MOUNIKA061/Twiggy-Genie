@@ -1,63 +1,40 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { OrderPreviewDto } from '@twiggy/shared';
-import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { Loader2, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
-import {
-  approveHighValueApi,
-  clearCartApi,
-  fetchCart,
-  placeOrderApi,
-  previewOrderApi,
-  removeCartItemApi,
-  updateCartItemApi,
-} from '../../lib/commerceApi.js';
+import { useCart } from '../../hooks/useCart.js';
+import { approveHighValueApi, placeOrderApi, previewOrderApi } from '../../lib/commerceApi.js';
+import { queryKeys } from '../../lib/queryKeys.js';
 import { Badge } from '../ui/Badge.js';
 import { Button } from '../ui/Button.js';
 import { Card, CardContent, CardHeader } from '../ui/Card.js';
 import { Alert, Input, Label } from '../ui/Field.js';
 
-export function CartPanel() {
-  const { accessToken } = useAuth();
+export type CartHookState = ReturnType<typeof useCart>;
+
+interface CartPanelProps {
+  cartState?: CartHookState;
+}
+
+export function CartPanel({ cartState }: CartPanelProps) {
+  const internalCart = useCart();
+  const activeCart = cartState ?? internalCart;
+  const { user, accessToken } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
   const [maxBudget, setMaxBudget] = useState('');
   const [preview, setPreview] = useState<OrderPreviewDto | null>(null);
+  const [previewCartEpoch, setPreviewCartEpoch] = useState<number | null>(null);
   const [highValueApproved, setHighValueApproved] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
-  const cartQuery = useQuery({
-    queryKey: ['commerce', 'cart'],
-    queryFn: () => fetchCart(accessToken ?? ''),
-    enabled: Boolean(accessToken),
-  });
+  const userId = user?.id ?? '';
 
-  const invalidateCart = () => {
-    setPreview(null);
-    setHighValueApproved(false);
-    void queryClient.invalidateQueries({ queryKey: ['commerce', 'cart'] });
-  };
-
-  const qtyMutation = useMutation({
-    mutationFn: ({ dishId, quantity }: { dishId: string; quantity: number }) =>
-      updateCartItemApi(accessToken ?? '', dishId, quantity),
-    onSuccess: invalidateCart,
-    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to update cart'),
-  });
-
-  const removeMutation = useMutation({
-    mutationFn: (dishId: string) => removeCartItemApi(accessToken ?? '', dishId),
-    onSuccess: invalidateCart,
-    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to remove item'),
-  });
-
-  const clearMutation = useMutation({
-    mutationFn: () => clearCartApi(accessToken ?? ''),
-    onSuccess: invalidateCart,
-    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to clear cart'),
-  });
+  // Invalidate any stale checkout preview the instant a cart mutation starts.
+  const activePreview = preview && previewCartEpoch === activeCart.mutationEpoch ? preview : null;
 
   const previewMutation = useMutation({
     mutationFn: () => {
@@ -66,44 +43,49 @@ export function CartPanel() {
       return previewOrderApi(accessToken ?? '', input);
     },
     onSuccess: (data) => {
-      setActionError(null);
+      setCheckoutError(null);
       setPreview(data);
+      setPreviewCartEpoch(activeCart.mutationEpoch);
       setHighValueApproved(data.high_value_approved);
     },
-    onError: (err) => setActionError(err instanceof Error ? err.message : 'Preview failed'),
+    onError: (err) => setCheckoutError(err instanceof Error ? err.message : 'Preview failed'),
   });
 
   const approveHighValueMutation = useMutation({
     mutationFn: () => {
-      if (!preview || !preview.high_value_challenge) {
+      if (!activePreview || !activePreview.high_value_challenge) {
         throw new Error('No high-value challenge available');
       }
       return approveHighValueApi(
         accessToken ?? '',
-        preview.confirmation_id,
-        preview.high_value_challenge,
+        activePreview.confirmation_id,
+        activePreview.high_value_challenge,
       );
     },
     onSuccess: () => {
-      setActionError(null);
+      setCheckoutError(null);
       setHighValueApproved(true);
     },
-    onError: (err) => setActionError(err instanceof Error ? err.message : 'Approval failed'),
+    onError: (err) => setCheckoutError(err instanceof Error ? err.message : 'Approval failed'),
   });
 
   const placeMutation = useMutation({
     mutationFn: () => {
-      if (!preview) throw new Error('Preview the order first');
-      return placeOrderApi(accessToken ?? '', preview.confirmation_id);
+      if (!activePreview) throw new Error('Preview the order first');
+      return placeOrderApi(accessToken ?? '', activePreview.confirmation_id);
     },
     onSuccess: (order) => {
       setPreview(null);
+      setPreviewCartEpoch(null);
       setHighValueApproved(false);
-      void queryClient.invalidateQueries({ queryKey: ['commerce', 'cart'] });
-      void queryClient.invalidateQueries({ queryKey: ['commerce', 'orders'] });
+      if (userId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cart(userId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.orders(userId) });
+      }
       navigate(`/orders/${order.id}`);
     },
-    onError: (err) => setActionError(err instanceof Error ? err.message : 'Order placement failed'),
+    onError: (err) =>
+      setCheckoutError(err instanceof Error ? err.message : 'Order placement failed'),
   });
 
   if (!accessToken) {
@@ -116,7 +98,8 @@ export function CartPanel() {
     );
   }
 
-  const cart = cartQuery.data;
+  const cart = activeCart.cart;
+  const visibleError = checkoutError ?? activeCart.actionError;
 
   return (
     <Card className="sticky top-20">
@@ -124,23 +107,39 @@ export function CartPanel() {
         <div className="flex items-center gap-2">
           <ShoppingBag className="h-4 w-4 text-brand-600" aria-hidden="true" />
           <h2 className="text-base font-semibold text-stone-900">Your Cart</h2>
+          {activeCart.isCartSyncing ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+              <Loader2
+                className="h-3 w-3 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              Syncing
+            </span>
+          ) : null}
         </div>
         {cart && cart.items.length > 0 ? (
           <Button
             variant="ghost"
             size="sm"
-            disabled={clearMutation.isPending}
-            onClick={() => clearMutation.mutate()}
+            disabled={activeCart.isCartSyncing}
+            onClick={() => {
+              setCheckoutError(null);
+              void activeCart.clearCart();
+            }}
           >
             Clear
           </Button>
         ) : null}
       </CardHeader>
       <CardContent className="space-y-4">
-        {actionError ? <Alert variant="error">{actionError}</Alert> : null}
+        {visibleError ? <Alert variant="error">{visibleError}</Alert> : null}
 
-        {cartQuery.isPending ? (
-          <p className="text-sm text-stone-600">Loading cart…</p>
+        {activeCart.isLoading ? (
+          <div className="space-y-2.5" aria-busy="true" aria-label="Loading cart">
+            <div className="h-4 w-2/3 animate-pulse rounded bg-stone-200 motion-reduce:animate-none" />
+            <div className="h-10 w-full animate-pulse rounded bg-stone-100 motion-reduce:animate-none" />
+            <div className="h-10 w-full animate-pulse rounded bg-stone-100 motion-reduce:animate-none" />
+          </div>
         ) : !cart || cart.items.length === 0 ? (
           <p className="text-sm text-stone-600">Your cart is empty.</p>
         ) : (
@@ -153,55 +152,77 @@ export function CartPanel() {
             ) : null}
 
             <ul className="divide-y divide-stone-100">
-              {cart.items.map((item) => (
-                <li key={item.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-stone-900">{item.name}</p>
-                    <p className="text-xs text-stone-500">
-                      ₹{item.unit_price_inr} × {item.quantity} = ₹{item.line_total_inr}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label={`Decrease quantity of ${item.name}`}
-                      className="rounded border border-stone-200 p-1 hover:bg-stone-100"
-                      onClick={() =>
-                        item.quantity > 1
-                          ? qtyMutation.mutate({
-                              dishId: item.dish_id,
-                              quantity: item.quantity - 1,
-                            })
-                          : removeMutation.mutate(item.dish_id)
-                      }
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="w-6 text-center text-xs font-medium">{item.quantity}</span>
-                    <button
-                      type="button"
-                      aria-label={`Increase quantity of ${item.name}`}
-                      className="rounded border border-stone-200 p-1 hover:bg-stone-100"
-                      onClick={() =>
-                        qtyMutation.mutate({ dishId: item.dish_id, quantity: item.quantity + 1 })
-                      }
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${item.name}`}
-                      className="ml-1 rounded p-1 text-rose-600 hover:bg-rose-50"
-                      onClick={() => removeMutation.mutate(item.dish_id)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </li>
-              ))}
+              {cart.items.map((item) => {
+                const isItemPending = activeCart.pendingDishIds.has(item.dish_id);
+                return (
+                  <li
+                    key={item.dish_id}
+                    className={`flex items-center justify-between gap-2 py-2 text-sm transition-opacity motion-reduce:transition-none ${
+                      isItemPending ? 'opacity-80' : 'opacity-100'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 truncate font-medium text-stone-900">
+                        <span className="truncate">{item.name}</span>
+                        {isItemPending ? (
+                          <Loader2
+                            className="h-3 w-3 shrink-0 animate-spin text-brand-600 motion-reduce:animate-none"
+                            aria-label="Updating item"
+                          />
+                        ) : null}
+                      </p>
+                      <p className="text-xs tabular-nums text-stone-500">
+                        ₹{item.unit_price_inr} × {item.quantity} = ₹{item.line_total_inr}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Decrease quantity of ${item.name}`}
+                        className="rounded border border-stone-200 p-1 hover:bg-stone-100"
+                        onClick={() => {
+                          setCheckoutError(null);
+                          if (item.quantity > 1) {
+                            void activeCart.updateQuantity(item.dish_id, item.quantity - 1);
+                          } else {
+                            void activeCart.removeDish(item.dish_id);
+                          }
+                        }}
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <span className="w-6 text-center text-xs font-medium tabular-nums">
+                        {item.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Increase quantity of ${item.name}`}
+                        className="rounded border border-stone-200 p-1 hover:bg-stone-100"
+                        onClick={() => {
+                          setCheckoutError(null);
+                          void activeCart.updateQuantity(item.dish_id, item.quantity + 1);
+                        }}
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${item.name}`}
+                        className="ml-1 rounded p-1 text-rose-600 hover:bg-rose-50"
+                        onClick={() => {
+                          setCheckoutError(null);
+                          void activeCart.removeDish(item.dish_id);
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
 
-            <dl className="space-y-1 border-t border-stone-100 pt-3 text-sm">
+            <dl className="space-y-1 border-t border-stone-100 pt-3 text-sm tabular-nums">
               <div className="flex justify-between">
                 <dt className="text-stone-600">Subtotal</dt>
                 <dd className="font-medium">₹{cart.subtotal_inr}</dd>
@@ -233,46 +254,51 @@ export function CartPanel() {
                 onChange={(e) => {
                   setMaxBudget(e.target.value);
                   setPreview(null);
+                  setPreviewCartEpoch(null);
                   setHighValueApproved(false);
                 }}
                 placeholder="e.g. 500"
               />
             </div>
 
-            {!preview ? (
+            {!activePreview ? (
               <Button
                 className="w-full"
-                disabled={previewMutation.isPending}
+                disabled={previewMutation.isPending || activeCart.isCartSyncing}
                 onClick={() => previewMutation.mutate()}
               >
-                {previewMutation.isPending ? 'Checking guardrails…' : 'Preview order'}
+                {activeCart.isCartSyncing
+                  ? 'Syncing cart…'
+                  : previewMutation.isPending
+                    ? 'Checking guardrails…'
+                    : 'Preview order'}
               </Button>
             ) : (
               <div className="space-y-3 rounded-lg border border-brand-100 bg-brand-50 p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-brand-700">Preview Ready</span>
                   <Badge variant="neutral">
-                    Expires {new Date(preview.expires_at).toLocaleTimeString()}
+                    Expires {new Date(activePreview.expires_at).toLocaleTimeString()}
                   </Badge>
                 </div>
-                {preview.budget_warning ? (
-                  <Alert variant="warning">{preview.budget_warning}</Alert>
+                {activePreview.budget_warning ? (
+                  <Alert variant="warning">{activePreview.budget_warning}</Alert>
                 ) : null}
-                {preview.requires_high_value_approval && !highValueApproved ? (
+                {activePreview.requires_high_value_approval && !highValueApproved ? (
                   <div className="space-y-2">
                     <Alert variant="warning">
-                      Order exceeds ₹{preview.high_value_threshold_inr}. Explicit second approval is
-                      required before placing this order.
+                      Order exceeds ₹{activePreview.high_value_threshold_inr}. Explicit second
+                      approval is required before placing this order.
                     </Alert>
                     <Button
                       variant="secondary"
                       className="w-full"
-                      disabled={approveHighValueMutation.isPending}
+                      disabled={approveHighValueMutation.isPending || activeCart.isCartSyncing}
                       onClick={() => approveHighValueMutation.mutate()}
                     >
                       {approveHighValueMutation.isPending
                         ? 'Approving…'
-                        : `Approve high-value order (₹${preview.total_inr})`}
+                        : `Approve high-value order (₹${activePreview.total_inr})`}
                     </Button>
                   </div>
                 ) : null}
@@ -280,13 +306,16 @@ export function CartPanel() {
                   className="w-full"
                   disabled={
                     placeMutation.isPending ||
-                    (preview.requires_high_value_approval && !highValueApproved)
+                    activeCart.isCartSyncing ||
+                    (activePreview.requires_high_value_approval && !highValueApproved)
                   }
                   onClick={() => placeMutation.mutate()}
                 >
-                  {placeMutation.isPending
-                    ? 'Placing order…'
-                    : `Confirm & place order (₹${preview.total_inr})`}
+                  {activeCart.isCartSyncing
+                    ? 'Syncing cart…'
+                    : placeMutation.isPending
+                      ? 'Placing order…'
+                      : `Confirm & place order (₹${activePreview.total_inr})`}
                 </Button>
               </div>
             )}

@@ -74,7 +74,7 @@ export function AppLayout() {
             )}
             {authStatus === 'authenticated' ? (
               <div className="flex items-center gap-2">
-                <span className="max-w-[160px] truncate text-xs text-stone-600">
+                <span className="inline-block max-w-40 truncate text-xs text-stone-600">
                   {user?.email ?? 'Signed in'}
                 </span>
                 <Button variant="secondary" size="sm" onClick={() => void signOut()}>

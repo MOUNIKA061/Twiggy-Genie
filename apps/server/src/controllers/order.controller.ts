@@ -6,6 +6,7 @@ import {
   PreviewOrderRequestSchema,
 } from '@twiggy/shared';
 import type { NextFunction, Request, Response } from 'express';
+import type { Logger } from 'pino';
 import { z } from 'zod';
 import type { EnvConfig } from '../config/env.js';
 import { createAdminSupabaseClient, isSupabaseAdminConfigured } from '../db/supabase.js';
@@ -24,6 +25,7 @@ const UuidParamSchema = z.string().uuid('ID must be a valid UUID');
 
 export interface OrderControllerOptions {
   env: EnvConfig;
+  logger?: Logger;
   getAdminClient?: () => SupabaseClient;
 }
 
@@ -98,6 +100,11 @@ export function createOrderController(options: OrderControllerOptions) {
           resolveAdminClient(),
           req.auth.userId,
           parsed.confirmation_id,
+          new Date(),
+          {
+            ...(options.logger ? { logger: options.logger } : {}),
+            ...(getRequestId(req) ? { requestId: getRequestId(req)! } : {}),
+          },
         );
         res.status(201).json(buildSuccessResponse(order, getRequestId(req)));
       } catch (error) {
@@ -149,7 +156,17 @@ export function createOrderController(options: OrderControllerOptions) {
         }
         const orderId = UuidParamSchema.parse(req.params.id);
         const parsed = CancelOrderRequestSchema.parse(req.body ?? {});
-        const order = await cancelOrder(resolveAdminClient(), req.auth.userId, orderId, parsed);
+        const order = await cancelOrder(
+          resolveAdminClient(),
+          req.auth.userId,
+          orderId,
+          parsed,
+          new Date(),
+          {
+            ...(options.logger ? { logger: options.logger } : {}),
+            ...(getRequestId(req) ? { requestId: getRequestId(req)! } : {}),
+          },
+        );
         res.status(200).json(buildSuccessResponse(order, getRequestId(req)));
       } catch (error) {
         next(error);

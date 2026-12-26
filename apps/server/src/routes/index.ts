@@ -40,6 +40,7 @@ export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependen
   });
   const orderController = createOrderController({
     env,
+    logger,
     ...(deps.getAdminClient ? { getAdminClient: deps.getAdminClient } : {}),
   });
   const mcpTokenController = createMcpTokenController({

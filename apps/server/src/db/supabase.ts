@@ -4,6 +4,14 @@ import { isSupabaseConfigured } from '../config/env.js';
 
 export type AnySupabaseClient = SupabaseClient;
 
+// Stateless clients (persistSession: false, autoRefreshToken: false) carry zero mutable
+// per-user auth state and can safely be reused across requests to avoid instantiation overhead.
+let cachedAnonKey = '';
+let cachedAnonClient: AnySupabaseClient | null = null;
+
+let cachedAdminKey = '';
+let cachedAdminClient: AnySupabaseClient | null = null;
+
 export function isSupabaseAdminConfigured(env: EnvConfig): boolean {
   return Boolean(env.SUPABASE_URL && env.SUPABASE_SECRET_KEY);
 }
@@ -11,6 +19,7 @@ export function isSupabaseAdminConfigured(env: EnvConfig): boolean {
 /**
  * Creates a request-scoped Supabase client acting strictly under the caller's
  * JWT so PostgreSQL Row-Level Security (RLS) policies remain fully enforced.
+ * Never cached globally across requests.
  */
 export function createUserSupabaseClient(env: EnvConfig, accessToken: string): AnySupabaseClient {
   if (!isSupabaseConfigured(env) || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
@@ -37,25 +46,32 @@ export function createUserSupabaseClient(env: EnvConfig, accessToken: string): A
 }
 
 /**
- * Creates a public (anon) Supabase client for unauthenticated catalog reads
- * and readiness checks.
+ * Returns a reusable stateless public (anon) Supabase client for unauthenticated
+ * catalogue reads and readiness checks.
  */
 export function createAnonSupabaseClient(env: EnvConfig): AnySupabaseClient {
   if (!isSupabaseConfigured(env) || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
     throw new Error('Supabase URL and publishable key must be configured before creating a client');
   }
 
-  return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+  const cacheKey = `${env.SUPABASE_URL}|${env.SUPABASE_PUBLISHABLE_KEY}`;
+  if (cachedAnonClient && cachedAnonKey === cacheKey) {
+    return cachedAnonClient;
+  }
+
+  cachedAnonKey = cacheKey;
+  cachedAnonClient = createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
   });
+  return cachedAnonClient;
 }
 
 /**
- * Creates a server-only privileged Supabase client using SUPABASE_SECRET_KEY.
+ * Returns a reusable stateless server-only privileged Supabase client using SUPABASE_SECRET_KEY.
  *
  * SECURITY WARNING: This client bypasses PostgreSQL RLS. Never expose it to
  * browsers, never log its key, and always verify authenticated user ownership
@@ -68,11 +84,18 @@ export function createAdminSupabaseClient(env: EnvConfig): AnySupabaseClient {
     );
   }
 
-  return createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
+  const cacheKey = `${env.SUPABASE_URL}|${env.SUPABASE_SECRET_KEY}`;
+  if (cachedAdminClient && cachedAdminKey === cacheKey) {
+    return cachedAdminClient;
+  }
+
+  cachedAdminKey = cacheKey;
+  cachedAdminClient = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
   });
+  return cachedAdminClient;
 }

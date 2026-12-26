@@ -7,26 +7,31 @@ import { Card, CardContent, CardHeader } from '../components/ui/Card.js';
 import { Alert } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
 import { cancelOrderApi, fetchOrderById } from '../lib/commerceApi.js';
+import { ORDERS_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 
 export function OrderDetailPage() {
   const { orderId = '' } = useParams();
-  const { accessToken } = useAuth();
+  const { user, accessToken } = useAuth();
+  const userId = user?.id ?? '';
   const queryClient = useQueryClient();
   const [cancelError, setCancelError] = useState<string | null>(null);
 
   const orderQuery = useQuery({
-    queryKey: ['commerce', 'order', orderId],
+    queryKey: queryKeys.order(userId, orderId),
     queryFn: () => fetchOrderById(accessToken ?? '', orderId),
-    enabled: Boolean(accessToken && orderId),
+    enabled: Boolean(accessToken && userId && orderId),
+    staleTime: ORDERS_STALE_TIME_MS,
     refetchInterval: 5_000,
   });
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelOrderApi(accessToken ?? '', orderId, 'Cancelled by customer'),
-    onSuccess: () => {
+    onSuccess: (updatedOrder) => {
       setCancelError(null);
-      void queryClient.invalidateQueries({ queryKey: ['commerce', 'order', orderId] });
-      void queryClient.invalidateQueries({ queryKey: ['commerce', 'orders'] });
+      if (userId) {
+        queryClient.setQueryData(queryKeys.order(userId, orderId), updatedOrder);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.orders(userId) });
+      }
     },
     onError: (err) => setCancelError(err instanceof Error ? err.message : 'Cancel failed'),
   });

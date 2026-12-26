@@ -8,6 +8,7 @@ import { createHttpLogger } from './middleware/httpLogger.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
+import { createTimingMiddleware } from './middleware/timing.js';
 import { createRoutes, type RouteDependencies } from './routes/index.js';
 import { createLogger } from './utils/logger.js';
 
@@ -32,6 +33,7 @@ export function createApp({
   app.set('trust proxy', env.NODE_ENV === 'production' ? 1 : false);
 
   app.use(requestIdMiddleware);
+  app.use(createTimingMiddleware(appLogger, env.NODE_ENV !== 'production'));
   app.use(createHttpLogger(appLogger));
 
   app.use(

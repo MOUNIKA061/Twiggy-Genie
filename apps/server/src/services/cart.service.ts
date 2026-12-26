@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAX_ITEM_QUANTITY,
@@ -5,6 +6,7 @@ import {
   type AddCartItemRequest,
   type CartDto,
   type CartItemDto,
+  type ProfileDbRow,
   type UpdateCartItemRequest,
 } from '@twiggy/shared';
 import { assertDishSafe } from '../guardrails/dietAllergen.js';
@@ -13,20 +15,24 @@ import {
   findDishById,
   findDishesByIds,
   findRestaurantById,
+  type DishDbRow,
+  type RestaurantDbRow,
 } from '../repositories/catalog.repository.js';
 import {
   clearAndAbandonCart,
   createActiveCart,
   deleteCartItem,
   findActiveCartByUser,
-  findCartItemByDish,
   insertCartItem,
   listCartItems,
   revokeActiveConfirmationsForCart,
   updateCartItemQuantity,
+  type CartDbRow,
+  type CartItemDbRow,
 } from '../repositories/commerce.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import { AppError } from '../utils/errors.js';
+import { recordGuardrailDuration, setTimingOperation } from '../utils/requestTiming.js';
 import { toRestaurantDto } from './catalog.service.js';
 
 function emptyCartDto(): CartDto {
@@ -48,42 +54,33 @@ function emptyCartDto(): CartDto {
   };
 }
 
-export async function getCart(
-  adminClient: SupabaseClient,
-  userId: string,
-  now: Date = new Date(),
-): Promise<CartDto> {
-  const cart = await findActiveCartByUser(adminClient, userId);
-  if (!cart) {
-    return emptyCartDto();
-  }
+/**
+ * Pure helper assembling an authoritative CartDto from already-fetched rows so
+ * cart mutations never have to re-query profile, restaurant, cart, or the
+ * mutated dish a second time.
+ */
+function buildCartDtoFromRows(options: {
+  cart: CartDbRow;
+  restaurant: RestaurantDbRow;
+  profile: ProfileDbRow | null;
+  itemRows: ReadonlyArray<CartItemDbRow>;
+  dishesById: ReadonlyMap<string, DishDbRow>;
+  now: Date;
+}): CartDto {
+  const { cart, restaurant, profile, itemRows, dishesById, now } = options;
 
-  const [itemRows, restaurantRow, profile] = await Promise.all([
-    listCartItems(adminClient, cart.id),
-    findRestaurantById(adminClient, cart.restaurant_id),
-    findProfileByUserId(adminClient, userId),
-  ]);
-
-  if (!restaurantRow || itemRows.length === 0) {
+  if (itemRows.length === 0) {
     return {
       ...emptyCartDto(),
       cart_id: cart.id,
       version: cart.version,
-      restaurant: restaurantRow
-        ? toRestaurantDto(restaurantRow, {
-            userLat: profile?.latitude ?? null,
-            userLng: profile?.longitude ?? null,
-            now,
-          })
-        : null,
+      restaurant: toRestaurantDto(restaurant, {
+        userLat: profile?.latitude ?? null,
+        userLng: profile?.longitude ?? null,
+        now,
+      }),
     };
   }
-
-  const dishRows = await findDishesByIds(
-    adminClient,
-    itemRows.map((i) => i.dish_id),
-  );
-  const dishById = new Map(dishRows.map((d) => [d.id, d]));
 
   const items: CartItemDto[] = [];
   let subtotalPaise = 0;
@@ -91,7 +88,7 @@ export async function getCart(
   let maxPrepMinutes = 0;
 
   for (const row of itemRows) {
-    const dish = dishById.get(row.dish_id);
+    const dish = dishesById.get(row.dish_id);
     if (!dish) continue;
     const lineTotalPaise = dish.price_paise * row.quantity;
     subtotalPaise += lineTotalPaise;
@@ -118,14 +115,13 @@ export async function getCart(
     });
   }
 
-  const restaurantDto = toRestaurantDto(restaurantRow, {
+  const restaurantDto = toRestaurantDto(restaurant, {
     userLat: profile?.latitude ?? null,
     userLng: profile?.longitude ?? null,
     prepMinutes: maxPrepMinutes || 15,
     now,
   });
 
-  // No invented delivery fees or promotional discounts (matches schema defaults).
   const deliveryFeePaise = 0;
   const discountPaise = 0;
   const totalPaise = subtotalPaise + deliveryFeePaise - discountPaise;
@@ -148,15 +144,71 @@ export async function getCart(
   };
 }
 
+async function hydrateMissingDishes(
+  adminClient: SupabaseClient,
+  itemRows: ReadonlyArray<CartItemDbRow>,
+  knownDishes: ReadonlyMap<string, DishDbRow>,
+): Promise<Map<string, DishDbRow>> {
+  const dishMap = new Map(knownDishes);
+  const missingIds = [...new Set(itemRows.map((r) => r.dish_id).filter((id) => !dishMap.has(id)))];
+  if (missingIds.length > 0) {
+    const fetched = await findDishesByIds(adminClient, missingIds);
+    for (const d of fetched) dishMap.set(d.id, d);
+  }
+  return dishMap;
+}
+
+export async function getCart(
+  adminClient: SupabaseClient,
+  userId: string,
+  now: Date = new Date(),
+): Promise<CartDto> {
+  setTimingOperation('get_cart');
+  const [cart, profile] = await Promise.all([
+    findActiveCartByUser(adminClient, userId),
+    findProfileByUserId(adminClient, userId),
+  ]);
+  if (!cart) {
+    return emptyCartDto();
+  }
+
+  const [itemRows, restaurantRow] = await Promise.all([
+    listCartItems(adminClient, cart.id),
+    findRestaurantById(adminClient, cart.restaurant_id),
+  ]);
+
+  if (!restaurantRow) {
+    return {
+      ...emptyCartDto(),
+      cart_id: cart.id,
+      version: cart.version,
+    };
+  }
+
+  const dishMap = await hydrateMissingDishes(adminClient, itemRows, new Map());
+  return buildCartDtoFromRows({
+    cart,
+    restaurant: restaurantRow,
+    profile,
+    itemRows,
+    dishesById: dishMap,
+    now,
+  });
+}
+
 export async function addCartItem(
   adminClient: SupabaseClient,
   userId: string,
   input: AddCartItemRequest,
   now: Date = new Date(),
 ): Promise<CartDto> {
-  const [dish, profile] = await Promise.all([
+  setTimingOperation('add_cart_item');
+
+  // Wave 1: independent lookups in parallel (avoids waiting for dish before loading cart/profile).
+  const [dish, profile, initialCart] = await Promise.all([
     findDishById(adminClient, input.dish_id),
     findProfileByUserId(adminClient, userId),
+    findActiveCartByUser(adminClient, userId),
   ]);
 
   if (!dish) {
@@ -167,7 +219,13 @@ export async function addCartItem(
     });
   }
 
-  const restaurant = await findRestaurantById(adminClient, dish.restaurant_id);
+  // Wave 2: restaurant lookup + (if cart matches) current cart items in parallel.
+  const sameRestaurantCart = initialCart && initialCart.restaurant_id === dish.restaurant_id;
+  const [restaurant, existingItems] = await Promise.all([
+    findRestaurantById(adminClient, dish.restaurant_id),
+    sameRestaurantCart ? listCartItems(adminClient, initialCart.id) : Promise.resolve([]),
+  ]);
+
   if (!restaurant) {
     throw new AppError({
       statusCode: 404,
@@ -176,8 +234,10 @@ export async function addCartItem(
     });
   }
 
+  const g0 = performance.now();
   const availability = evaluateRestaurantAvailability(restaurant, now);
   if (!availability.currentlyOpen) {
+    recordGuardrailDuration(performance.now() - g0);
     throw new AppError({
       statusCode: 409,
       code: 'RESTAURANT_CLOSED',
@@ -185,13 +245,14 @@ export async function addCartItem(
     });
   }
 
-  // Deterministic diet and allergen guardrails from the latest trusted user profile.
   assertDishSafe(dish, {
     diet: profile?.diet ?? null,
     allergens: profile?.allergens ?? [],
   });
+  recordGuardrailDuration(performance.now() - g0);
 
-  let activeCart = await findActiveCartByUser(adminClient, userId);
+  let activeCart = initialCart;
+  let currentItems = existingItems;
 
   if (activeCart && activeCart.restaurant_id !== dish.restaurant_id) {
     if (!input.replace_cart) {
@@ -210,6 +271,7 @@ export async function addCartItem(
     await revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId);
     await clearAndAbandonCart(adminClient, activeCart.id, userId);
     activeCart = await createActiveCart(adminClient, userId, dish.restaurant_id);
+    currentItems = [];
   }
 
   if (!activeCart) {
@@ -221,9 +283,12 @@ export async function addCartItem(
         message: 'A concurrent cart was opened for a different restaurant. Please retry.',
       });
     }
+    currentItems = [];
   }
 
-  const existingItem = await findCartItemByDish(adminClient, activeCart.id, dish.id);
+  const existingItem = currentItems.find((i) => i.dish_id === dish.id);
+  let mutatedRow: CartItemDbRow;
+
   if (existingItem) {
     const nextQty = existingItem.quantity + input.quantity;
     if (nextQty > MAX_ITEM_QUANTITY) {
@@ -233,9 +298,9 @@ export async function addCartItem(
         message: `Maximum quantity per dish is ${MAX_ITEM_QUANTITY}`,
       });
     }
-    await updateCartItemQuantity(adminClient, existingItem.id, nextQty);
+    mutatedRow = await updateCartItemQuantity(adminClient, existingItem.id, nextQty);
   } else {
-    await insertCartItem(adminClient, {
+    mutatedRow = await insertCartItem(adminClient, {
       cart_id: activeCart.id,
       restaurant_id: dish.restaurant_id,
       dish_id: dish.id,
@@ -243,8 +308,26 @@ export async function addCartItem(
     });
   }
 
-  await revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId);
-  return getCart(adminClient, userId, now);
+  const nextItems = existingItem
+    ? currentItems.map((i) => (i.id === mutatedRow.id ? mutatedRow : i))
+    : [...currentItems, mutatedRow].sort((a, b) => a.dish_id.localeCompare(b.dish_id));
+
+  // Wave 3: revoke stale confirmations AND hydrate only other dishes in parallel (skipping re-fetch of cart/profile/restaurant/mutated dish!).
+  const knownDishes = new Map<string, DishDbRow>([[dish.id, dish]]);
+  const [, dishMap, refreshedCart] = await Promise.all([
+    revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId),
+    hydrateMissingDishes(adminClient, nextItems, knownDishes),
+    findActiveCartByUser(adminClient, userId),
+  ]);
+
+  return buildCartDtoFromRows({
+    cart: refreshedCart ?? { ...activeCart, version: activeCart.version + 1 },
+    restaurant,
+    profile,
+    itemRows: nextItems,
+    dishesById: dishMap,
+    now,
+  });
 }
 
 export async function updateCartItemQty(
@@ -254,7 +337,15 @@ export async function updateCartItemQty(
   input: UpdateCartItemRequest,
   now: Date = new Date(),
 ): Promise<CartDto> {
-  const activeCart = await findActiveCartByUser(adminClient, userId);
+  setTimingOperation('update_cart_item');
+
+  // Wave 1: independent lookups in parallel.
+  const [activeCart, dish, profile] = await Promise.all([
+    findActiveCartByUser(adminClient, userId),
+    findDishById(adminClient, dishId),
+    findProfileByUserId(adminClient, userId),
+  ]);
+
   if (!activeCart) {
     throw new AppError({
       statusCode: 404,
@@ -263,7 +354,21 @@ export async function updateCartItemQty(
     });
   }
 
-  const existingItem = await findCartItemByDish(adminClient, activeCart.id, dishId);
+  if (!dish) {
+    throw new AppError({
+      statusCode: 404,
+      code: 'DISH_NOT_FOUND',
+      message: 'Dish no longer exists',
+    });
+  }
+
+  // Wave 2: restaurant + cart items in parallel.
+  const [restaurant, itemRows] = await Promise.all([
+    findRestaurantById(adminClient, activeCart.restaurant_id),
+    listCartItems(adminClient, activeCart.id),
+  ]);
+
+  const existingItem = itemRows.find((i) => i.dish_id === dishId);
   if (!existingItem) {
     throw new AppError({
       statusCode: 404,
@@ -272,22 +377,18 @@ export async function updateCartItemQty(
     });
   }
 
-  const [dish, restaurant, profile] = await Promise.all([
-    findDishById(adminClient, dishId),
-    findRestaurantById(adminClient, activeCart.restaurant_id),
-    findProfileByUserId(adminClient, userId),
-  ]);
-
-  if (!dish || !restaurant) {
+  if (!restaurant) {
     throw new AppError({
       statusCode: 404,
-      code: 'DISH_NOT_FOUND',
-      message: 'Dish or restaurant no longer exists',
+      code: 'RESTAURANT_NOT_FOUND',
+      message: 'Restaurant no longer exists',
     });
   }
 
+  const g0 = performance.now();
   const availability = evaluateRestaurantAvailability(restaurant, now);
   if (!availability.currentlyOpen) {
+    recordGuardrailDuration(performance.now() - g0);
     throw new AppError({
       statusCode: 409,
       code: 'RESTAURANT_CLOSED',
@@ -299,10 +400,25 @@ export async function updateCartItemQty(
     diet: profile?.diet ?? null,
     allergens: profile?.allergens ?? [],
   });
+  recordGuardrailDuration(performance.now() - g0);
 
-  await updateCartItemQuantity(adminClient, existingItem.id, input.quantity);
-  await revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId);
-  return getCart(adminClient, userId, now);
+  const mutatedRow = await updateCartItemQuantity(adminClient, existingItem.id, input.quantity);
+  const nextItems = itemRows.map((i) => (i.id === mutatedRow.id ? mutatedRow : i));
+
+  const [, dishMap, refreshedCart] = await Promise.all([
+    revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId),
+    hydrateMissingDishes(adminClient, nextItems, new Map([[dish.id, dish]])),
+    findActiveCartByUser(adminClient, userId),
+  ]);
+
+  return buildCartDtoFromRows({
+    cart: refreshedCart ?? { ...activeCart, version: activeCart.version + 1 },
+    restaurant,
+    profile,
+    itemRows: nextItems,
+    dishesById: dishMap,
+    now,
+  });
 }
 
 export async function removeCartItem(
@@ -311,7 +427,12 @@ export async function removeCartItem(
   dishId: string,
   now: Date = new Date(),
 ): Promise<CartDto> {
-  const activeCart = await findActiveCartByUser(adminClient, userId);
+  setTimingOperation('remove_cart_item');
+
+  const [activeCart, profile] = await Promise.all([
+    findActiveCartByUser(adminClient, userId),
+    findProfileByUserId(adminClient, userId),
+  ]);
   if (!activeCart) {
     throw new AppError({
       statusCode: 404,
@@ -320,7 +441,12 @@ export async function removeCartItem(
     });
   }
 
-  const deleted = await deleteCartItem(adminClient, activeCart.id, dishId);
+  const [deleted, restaurant, itemRows] = await Promise.all([
+    deleteCartItem(adminClient, activeCart.id, dishId),
+    findRestaurantById(adminClient, activeCart.restaurant_id),
+    listCartItems(adminClient, activeCart.id),
+  ]);
+
   if (!deleted) {
     throw new AppError({
       statusCode: 404,
@@ -329,15 +455,36 @@ export async function removeCartItem(
     });
   }
 
-  await revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId);
-  return getCart(adminClient, userId, now);
+  const remainingItems = itemRows.filter((i) => i.dish_id !== dishId);
+
+  const [, dishMap, refreshedCart] = await Promise.all([
+    revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId),
+    hydrateMissingDishes(adminClient, remainingItems, new Map()),
+    findActiveCartByUser(adminClient, userId),
+  ]);
+
+  if (!restaurant) {
+    return { ...emptyCartDto(), cart_id: activeCart.id, version: activeCart.version + 1 };
+  }
+
+  return buildCartDtoFromRows({
+    cart: refreshedCart ?? { ...activeCart, version: activeCart.version + 1 },
+    restaurant,
+    profile,
+    itemRows: remainingItems,
+    dishesById: dishMap,
+    now,
+  });
 }
 
 export async function clearCart(adminClient: SupabaseClient, userId: string): Promise<CartDto> {
+  setTimingOperation('clear_cart');
   const activeCart = await findActiveCartByUser(adminClient, userId);
   if (activeCart) {
-    await revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId);
-    await clearAndAbandonCart(adminClient, activeCart.id, userId);
+    await Promise.all([
+      revokeActiveConfirmationsForCart(adminClient, activeCart.id, userId),
+      clearAndAbandonCart(adminClient, activeCart.id, userId),
+    ]);
   }
   return emptyCartDto();
 }

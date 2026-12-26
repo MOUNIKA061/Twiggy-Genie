@@ -1,4 +1,5 @@
 import type { Session, User } from '@supabase/supabase-js';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ProfileResponse } from '@twiggy/shared';
 import {
   createContext,
@@ -6,11 +7,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { fetchOwnProfile } from '../lib/api.js';
 import { formatAuthError } from '../lib/authErrors.js';
+import { queryKeys } from '../lib/queryKeys.js';
 import { getSupabaseBrowserClient } from '../lib/supabase.js';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unconfigured';
@@ -42,6 +45,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const supabase = useMemo(() => getSupabaseBrowserClient(), []);
+  const queryClient = useQueryClient();
+  const lastUserIdRef = useRef<string | null>(null);
 
   const [status, setStatus] = useState<AuthStatus>(supabase ? 'loading' : 'unconfigured');
   const [session, setSession] = useState<Session | null>(null);
@@ -86,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void supabase.auth.getSession().then(async ({ data }) => {
       if (!active) return;
       const currentSession = data.session;
+      lastUserIdRef.current = currentSession?.user.id ?? null;
       setSession(currentSession);
       if (currentSession) {
         await loadProfileForToken(currentSession.access_token);
@@ -99,6 +105,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!active) return;
+      const nextUserId = nextSession?.user.id ?? null;
+      if (lastUserIdRef.current && lastUserIdRef.current !== nextUserId) {
+        // Clear all private user-scoped TanStack Query caches on logout or user switch.
+        queryClient.removeQueries({ queryKey: queryKeys.userRoot });
+      }
+      lastUserIdRef.current = nextUserId;
       setSession(nextSession);
       if (nextSession) {
         setStatus('authenticated');
@@ -114,7 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [supabase, loadProfileForToken]);
+  }, [supabase, loadProfileForToken, queryClient]);
 
   const refreshProfile = useCallback(async (): Promise<ProfileResponse | null> => {
     return loadProfileForToken(session?.access_token ?? null);
@@ -195,11 +207,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async (): Promise<void> => {
     if (!supabase) return;
     await supabase.auth.signOut();
+    lastUserIdRef.current = null;
+    queryClient.removeQueries({ queryKey: queryKeys.userRoot });
     setSession(null);
     setProfile(null);
     setProfileError(null);
     setStatus('unauthenticated');
-  }, [supabase]);
+  }, [supabase, queryClient]);
 
   const requestPasswordReset = useCallback(
     async (email: string): Promise<AuthActionResult> => {

@@ -20,6 +20,7 @@ import {
   type RestaurantDbRow,
 } from '../repositories/catalog.repository.js';
 import { AppError } from '../utils/errors.js';
+import { setTimingOperation } from '../utils/requestTiming.js';
 import { estimateDeliveryEta } from './eta.service.js';
 
 export interface UserLocationAndSafety {
@@ -109,6 +110,7 @@ export async function searchRestaurants(
   restaurants: RestaurantDto[];
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }> {
+  setTimingOperation('search_restaurants');
   const allRows = await listAllRestaurants(client);
   const effectiveDiet = query.diet ?? userContext.diet ?? undefined;
 
@@ -210,6 +212,7 @@ export async function getRestaurantById(
   userContext: UserLocationAndSafety = {},
   now: Date = new Date(),
 ): Promise<RestaurantDto> {
+  setTimingOperation('get_restaurant');
   const row = await findRestaurantById(client, restaurantId);
   if (!row) {
     throw new AppError({
@@ -233,7 +236,12 @@ export async function getRestaurantMenu(
   userContext: UserLocationAndSafety = {},
   now: Date = new Date(),
 ): Promise<{ restaurant: RestaurantDto; dishes: DishDto[] }> {
-  const restaurantRow = await findRestaurantById(client, restaurantId);
+  setTimingOperation('get_menu');
+  // Fetch restaurant and dishes in parallel (cuts menu latency ~50%: 2 round trips -> 1).
+  const [restaurantRow, allDishes] = await Promise.all([
+    findRestaurantById(client, restaurantId),
+    listDishesByRestaurant(client, restaurantId),
+  ]);
   if (!restaurantRow) {
     throw new AppError({
       statusCode: 404,
@@ -241,8 +249,6 @@ export async function getRestaurantMenu(
       message: `Restaurant ${restaurantId} not found`,
     });
   }
-
-  const allDishes = await listDishesByRestaurant(client, restaurantId);
   const effectiveDiet = query.diet ?? userContext.diet ?? undefined;
   const excludedAllergens = new Set<Allergen>([
     ...(userContext.allergens ?? []),
@@ -295,6 +301,7 @@ export async function getDishWithAlternatives(
   userContext: UserLocationAndSafety = {},
   now: Date = new Date(),
 ): Promise<{ dish: DishDto; restaurant: RestaurantDto; alternatives: DishDto[] }> {
+  setTimingOperation('get_dish');
   const dishRow = await findDishById(client, dishId);
   if (!dishRow) {
     throw new AppError({

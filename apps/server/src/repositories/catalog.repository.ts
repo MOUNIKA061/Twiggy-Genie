@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Allergen, City, Cuisine, DishVegType } from '@twiggy/shared';
+import { measureDbCall } from '../utils/requestTiming.js';
 
 export interface RestaurantDbRow {
   id: string;
@@ -35,10 +36,9 @@ const DISH_COLUMNS =
   'id, restaurant_id, name, price_paise, veg_type, jain_friendly, allergens, spice_level, prep_minutes, rating, is_available';
 
 export async function listAllRestaurants(client: SupabaseClient): Promise<RestaurantDbRow[]> {
-  const { data, error } = await client
-    .from('restaurants')
-    .select(RESTAURANT_COLUMNS)
-    .order('id', { ascending: true });
+  const { data, error } = await measureDbCall(() =>
+    client.from('restaurants').select(RESTAURANT_COLUMNS).order('id', { ascending: true }),
+  );
 
   if (error) throw error;
   return (data ?? []) as RestaurantDbRow[];
@@ -48,11 +48,9 @@ export async function findRestaurantById(
   client: SupabaseClient,
   restaurantId: string,
 ): Promise<RestaurantDbRow | null> {
-  const { data, error } = await client
-    .from('restaurants')
-    .select(RESTAURANT_COLUMNS)
-    .eq('id', restaurantId)
-    .maybeSingle();
+  const { data, error } = await measureDbCall(() =>
+    client.from('restaurants').select(RESTAURANT_COLUMNS).eq('id', restaurantId).maybeSingle(),
+  );
 
   if (error) throw error;
   return data as RestaurantDbRow | null;
@@ -62,11 +60,13 @@ export async function listDishesByRestaurant(
   client: SupabaseClient,
   restaurantId: string,
 ): Promise<DishDbRow[]> {
-  const { data, error } = await client
-    .from('dishes')
-    .select(DISH_COLUMNS)
-    .eq('restaurant_id', restaurantId)
-    .order('id', { ascending: true });
+  const { data, error } = await measureDbCall(() =>
+    client
+      .from('dishes')
+      .select(DISH_COLUMNS)
+      .eq('restaurant_id', restaurantId)
+      .order('id', { ascending: true }),
+  );
 
   if (error) throw error;
   return (data ?? []) as DishDbRow[];
@@ -87,11 +87,13 @@ export async function listDietDishSummaries(
   }>
 > {
   if (restaurantIds.length === 0) return [];
-  const { data, error } = await client
-    .from('dishes')
-    .select('restaurant_id, veg_type, jain_friendly, prep_minutes')
-    .in('restaurant_id', [...restaurantIds])
-    .eq('is_available', true);
+  const { data, error } = await measureDbCall(() =>
+    client
+      .from('dishes')
+      .select('restaurant_id, veg_type, jain_friendly, prep_minutes')
+      .in('restaurant_id', [...restaurantIds])
+      .eq('is_available', true),
+  );
 
   if (error) throw error;
   return (data ?? []) as Array<{
@@ -106,11 +108,9 @@ export async function findDishById(
   client: SupabaseClient,
   dishId: string,
 ): Promise<DishDbRow | null> {
-  const { data, error } = await client
-    .from('dishes')
-    .select(DISH_COLUMNS)
-    .eq('id', dishId)
-    .maybeSingle();
+  const { data, error } = await measureDbCall(() =>
+    client.from('dishes').select(DISH_COLUMNS).eq('id', dishId).maybeSingle(),
+  );
 
   if (error) throw error;
   return data as DishDbRow | null;
@@ -121,10 +121,12 @@ export async function findDishesByIds(
   dishIds: ReadonlyArray<string>,
 ): Promise<DishDbRow[]> {
   if (dishIds.length === 0) return [];
-  const { data, error } = await client
-    .from('dishes')
-    .select(DISH_COLUMNS)
-    .in('id', [...dishIds]);
+  const { data, error } = await measureDbCall(() =>
+    client
+      .from('dishes')
+      .select(DISH_COLUMNS)
+      .in('id', [...dishIds]),
+  );
 
   if (error) throw error;
   return (data ?? []) as DishDbRow[];

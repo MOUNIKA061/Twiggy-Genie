@@ -118,3 +118,21 @@ This document records actual AI assistance used during development.
 
 - The new RPC migration (`20261225225731_atomic_checkout_and_order_rpc.sql`) has **not** been applied to Supabase Cloud yet (awaiting developer approval).
 - Real PostgreSQL concurrency/rollback tests in `supabase/tests/commerce_rpc_test.sql` require GitHub Actions (`Database Validation`) because Docker is unavailable locally.
+
+## Phase 4.1 — Performance Optimization & Responsive Cart Experience (2026-12-26)
+
+### Task Performed
+
+- Profiled baseline read-only latencies against the running server (`GET /health`, `GET /api/restaurants?city=Bengaluru`, `GET /api/restaurants/R001/menu`), isolating ~250–275 ms India-to-Tokyo Supabase RTT per sequential query as the primary latency floor.
+- Added request-scoped `AsyncLocalStorage` performance instrumentation (`apps/server/src/utils/requestTiming.ts`, `apps/server/src/middleware/timing.ts`) emitting Pino timing fields and development-only `Server-Timing` headers.
+- Cached stateless singleton `anon` and `admin` Supabase clients while preserving strictly per-request user-scoped clients (`apps/server/src/db/supabase.ts`).
+- Parallelized independent DB lookups and eliminated redundant re-reads across `catalog.service.ts`, `cart.service.ts`, and `order.service.ts` (`placeOrder` wave 1 now fetches confirmation + cart + profile concurrently).
+- Wrapped repository queries in `measureDbCall()` and improved `mapRpcError()` / `errorHandler.ts` to map missing RPC migrations (`PGRST202` / `42883`) to `503 DATABASE_MIGRATION_MISSING` without leaking raw SQL or secrets.
+- Added centralized user-scoped TanStack Query key factory (`apps/web/src/lib/queryKeys.ts`), cache clearing on logout/user switch in `AuthContext.tsx`, and pure optimistic cart logic + serialized FIFO mutation queue (`apps/web/src/lib/cartOptimistic.ts`, `apps/web/src/hooks/useCart.ts`).
+- Upgraded `CartPanel`, `RestaurantMenuPage`, `RestaurantsPage`, `OrdersPage`, `OrderDetailPage`, and `DevelopersPage` with skeleton loaders, per-dish pending spinners, immediate preview invalidation on cart edits, checkout disabled while syncing, and direct `setQueryData` reconciliation (eliminating redundant `GET /api/cart` refetches).
+- Added `scripts/benchmark.ts`, backend timing/diagnostics integration tests (`perf-diagnostics.test.ts`), frontend optimistic cart tests (`cart-optimistic.test.ts`), and `docs/PERFORMANCE.md`.
+
+### Known Limitations
+
+- Authenticated write benchmarks (`POST /api/cart/items`, `PATCH`, `DELETE`, `preview`, `place_order`) were intentionally not run against Supabase Cloud without an approved disposable test account; reproducible instructions are included in `docs/PERFORMANCE.md`.
+- Kept official `anonClient.auth.getUser(accessToken)` for cryptographic verification and revocation safety rather than introducing local JWT caching.

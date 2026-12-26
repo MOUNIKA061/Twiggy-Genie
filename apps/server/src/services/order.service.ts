@@ -1,5 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Logger } from 'pino';
 import {
   integerRupeesToPaise,
   paiseToRupees,
@@ -30,12 +32,22 @@ import {
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import { getPendingOrderTransitions } from '../simulator/orderLifecycle.js';
 import { AppError } from '../utils/errors.js';
+import {
+  recordCheckoutRpcDuration,
+  recordGuardrailDuration,
+  setTimingOperation,
+} from '../utils/requestTiming.js';
 import { toRestaurantDto } from './catalog.service.js';
 import { estimateDeliveryEta } from './eta.service.js';
 
 export interface OrderServiceConfig {
   confirmationTtlSeconds: number;
   highValueThresholdInr: number;
+}
+
+export interface OrderDiagnosticContext {
+  logger?: Logger;
+  requestId?: string;
 }
 
 function sha256Hex(value: string): string {
@@ -76,8 +88,30 @@ export function computeCheckoutSnapshotHash(snapshot: {
   return sha256Hex(canonical);
 }
 
-function mapRpcError(error: { message?: string; code?: string }): AppError {
+export function mapRpcError(
+  error: { message?: string; code?: string },
+  operation: 'place_order_atomic' | 'cancel_order_atomic',
+  diagnostics?: OrderDiagnosticContext,
+): AppError {
+  const dbCode = error.code ?? undefined;
   const raw = error.message ?? 'Checkout failed';
+
+  if (dbCode === 'PGRST202' || dbCode === '42883') {
+    diagnostics?.logger?.error(
+      {
+        requestId: diagnostics.requestId,
+        operation,
+        dbCode,
+      },
+      'Required PostgreSQL RPC function is missing (migration may not be applied)',
+    );
+    return new AppError({
+      statusCode: 503,
+      code: 'DATABASE_MIGRATION_MISSING',
+      message: `Order service is unavailable because database function ${operation} is missing. Apply pending SQL migrations.`,
+    });
+  }
+
   const match = /^([A-Z_]+):\s*(.*)$/.exec(raw);
   const code = match?.[1] ?? 'CHECKOUT_FAILED';
   const message = match?.[2] || raw;
@@ -103,6 +137,14 @@ function mapRpcError(error: { message?: string; code?: string }): AppError {
     case 'INVALID_ETA':
       return new AppError({ statusCode: 422, code, message });
     default:
+      diagnostics?.logger?.error(
+        {
+          requestId: diagnostics.requestId,
+          operation,
+          dbCode,
+        },
+        'Unexpected database RPC failure during order operation',
+      );
       return new AppError({
         statusCode: 500,
         code: 'CHECKOUT_FAILED',
@@ -118,6 +160,7 @@ export async function previewOrder(
   config: OrderServiceConfig,
   now: Date = new Date(),
 ): Promise<OrderPreviewDto> {
+  setTimingOperation('preview_order');
   const [cart, profile] = await Promise.all([
     findActiveCartByUser(adminClient, userId),
     findProfileByUserId(adminClient, userId),
@@ -182,10 +225,12 @@ export async function previewOrder(
       });
     }
 
+    const gStart = performance.now();
     assertDishSafe(dish, {
       diet: profile.diet,
       allergens: profile.allergens,
     });
+    recordGuardrailDuration(performance.now() - gStart);
 
     const lineTotalPaise = dish.price_paise * row.quantity;
     subtotalPaise += lineTotalPaise;
@@ -460,8 +505,15 @@ export async function placeOrder(
   userId: string,
   confirmationId: string,
   now: Date = new Date(),
+  diagnostics?: OrderDiagnosticContext,
 ): Promise<OrderDto> {
-  const confirmation = await findConfirmationById(adminClient, confirmationId);
+  setTimingOperation('place_order');
+  // Fetch confirmation, active cart, and profile in parallel (3 round trips -> 1).
+  const [confirmation, cart, profile] = await Promise.all([
+    findConfirmationById(adminClient, confirmationId),
+    findActiveCartByUser(adminClient, userId),
+    findProfileByUserId(adminClient, userId),
+  ]);
   if (!confirmation || confirmation.user_id !== userId) {
     throw new AppError({
       statusCode: 404,
@@ -469,11 +521,6 @@ export async function placeOrder(
       message: 'Confirmation not found for this account',
     });
   }
-
-  const [cart, profile] = await Promise.all([
-    findActiveCartByUser(adminClient, userId),
-    findProfileByUserId(adminClient, userId),
-  ]);
 
   if (!profile || !profile.city || !profile.diet) {
     throw new AppError({
@@ -573,6 +620,7 @@ export async function placeOrder(
     userLng: snapAddrObj.longitude ?? profile.longitude ?? null,
   });
 
+  const rpcStart = performance.now();
   const { data: orderId, error } = await adminClient.rpc('place_order_atomic', {
     p_user_id: userId,
     p_confirmation_id: confirmationId,
@@ -580,9 +628,14 @@ export async function placeOrder(
     p_restaurant_currently_open: availability.currentlyOpen,
     p_estimated_delivery_minutes: eta.etaMinutes ?? (maxPrepMinutes || 15) + 15,
   });
+  recordCheckoutRpcDuration(performance.now() - rpcStart);
 
   if (error || typeof orderId !== 'string') {
-    throw mapRpcError(error ?? { message: 'CHECKOUT_FAILED: Failed to create order' });
+    throw mapRpcError(
+      error ?? { message: 'CHECKOUT_FAILED: Failed to create order' },
+      'place_order_atomic',
+      diagnostics,
+    );
   }
 
   return getOrder(adminClient, userId, orderId, now);
@@ -619,6 +672,7 @@ export async function listOrders(
   userId: string,
   now: Date = new Date(),
 ): Promise<OrderDto[]> {
+  setTimingOperation('list_orders');
   const rawOrders = await listOrdersByUser(adminClient, userId);
   if (rawOrders.length === 0) return [];
 
@@ -658,6 +712,7 @@ export async function getOrder(
   orderId: string,
   now: Date = new Date(),
 ): Promise<OrderDto> {
+  setTimingOperation('get_order');
   const existing = await findOrderByIdAndUser(adminClient, orderId, userId);
   if (!existing) {
     throw new AppError({
@@ -682,7 +737,9 @@ export async function cancelOrder(
   orderId: string,
   input: CancelOrderRequest,
   now: Date = new Date(),
+  diagnostics?: OrderDiagnosticContext,
 ): Promise<OrderDto> {
+  setTimingOperation('cancel_order');
   // Bring status up to date before attempting atomic cancellation inside Postgres.
   const existing = await findOrderByIdAndUser(adminClient, orderId, userId);
   if (!existing) {
@@ -694,14 +751,20 @@ export async function cancelOrder(
   }
   await advanceAndSyncOrder(adminClient, existing, now);
 
+  const rpcStart = performance.now();
   const { data, error } = await adminClient.rpc('cancel_order_atomic', {
     p_user_id: userId,
     p_order_id: orderId,
     p_reason: input.reason ?? null,
   });
+  recordCheckoutRpcDuration(performance.now() - rpcStart);
 
   if (error || !data) {
-    throw mapRpcError(error ?? { message: 'ORDER_NOT_CANCELLABLE: Could not cancel order' });
+    throw mapRpcError(
+      error ?? { message: 'ORDER_NOT_CANCELLABLE: Could not cancel order' },
+      'cancel_order_atomic',
+      diagnostics,
+    );
   }
 
   const cancelledRow = data as OrderDbRow;
