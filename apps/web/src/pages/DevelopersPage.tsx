@@ -187,14 +187,19 @@ export function DevelopersPage() {
 
           <div className="space-y-1.5">
             <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
-              MCP Inspector (Manual Testing)
+              MCP Inspector v2.21.0 (Manual Testing)
             </p>
             <pre className="overflow-x-auto rounded-lg bg-stone-900 p-3 text-xs text-stone-100">
-              {`npx @modelcontextprotocol/inspector@2.21.0`}
+              {`npx @modelcontextprotocol/inspector@2.21.0 --web \`
+  --transport http \`
+  --server-url ${mcpEndpointUrl} \`
+  --header "Authorization: Bearer <YOUR_TWIGGY_MCP_TOKEN>"`}
             </pre>
             <p className="text-xs text-stone-500">
-              Select <strong>Streamable HTTP</strong>, enter <code>{mcpEndpointUrl}</code>, and add
-              header <code>Authorization: Bearer &lt;YOUR_TWIGGY_MCP_TOKEN&gt;</code>.
+              Pass <code>--header &quot;Authorization: Bearer &lt;token&gt;&quot;</code> explicitly.
+              If connected without a Bearer token, Inspector receives <code>401</code> and attempts
+              OAuth discovery / <code>POST /register</code> (expected <code>404</code> because this
+              server uses opaque Bearer tokens, not OAuth).
             </p>
           </div>
 

@@ -107,16 +107,26 @@ Response (`200 OK`):
 
 1. Start the backend (`npm run dev:server`).
 2. Create an MCP token via `/developers` or `POST /api/eval/token` (using a disposable test account).
-3. Launch the official MCP Inspector:
-   ```bash
-   npx @modelcontextprotocol/inspector@2.21.0
+3. Launch the official MCP Inspector **with the Bearer header passed explicitly**:
+   ```powershell
+   npx @modelcontextprotocol/inspector@2.21.0 --web `
+     --transport http `
+     --server-url http://localhost:4000/mcp `
+     --header "Authorization: Bearer <YOUR_TWIGGY_MCP_TOKEN>"
    ```
-4. Select transport: **Streamable HTTP**.
-5. Enter URL: `http://localhost:4000/mcp`.
-6. Add header: `Authorization: Bearer <YOUR_TWIGGY_MCP_TOKEN>`.
-7. Click **Connect** → verify connection initializes.
-8. Open **Tools** → **List Tools** → confirm all 8 tools appear (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
-9. Run the full workflow:
+   Or verify headlessly via CLI:
+   ```powershell
+   npx @modelcontextprotocol/inspector@2.21.0 --cli `
+     http://localhost:4000/mcp `
+     --transport http `
+     --header "Authorization: Bearer <YOUR_TWIGGY_MCP_TOKEN>" `
+     --method tools/list
+   ```
+   > **Troubleshooting `401` / OAuth `404` / `POST /register 404`:** If Inspector connects without the `Authorization: Bearer <token>` header (for example, from a catalog entry in `~/.mcp-inspector/mcp.json` that omits `headers`), Twiggy correctly returns `401 Unauthorized` with `WWW-Authenticate: Bearer realm="twiggy-mcp"`. Inspector v2.21.0 then falls back to OAuth 2.1 discovery (`/.well-known/oauth-*`) and Dynamic Client Registration (`POST /register`), which return `404` because Twiggy uses opaque Bearer tokens rather than OAuth. Passing `--header "Authorization: Bearer <token>"` directly resolves this immediately. Remove any stale `http://localhost:4000/mcp` discovery entry in `~/.mcp-inspector/storage/oauth.json` if needed (or pass `--relogin` in CLI mode).
+4. In the web UI, confirm transport is **Streamable HTTP** and URL is `http://localhost:4000/mcp`.
+5. Click **Connect** → verify connection initializes.
+6. Open **Tools** → **List Tools** → confirm all 8 tools appear (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
+7. Run the full workflow:
    - `search_restaurants` (e.g. `{"city":"Bengaluru"}`)
    - `get_menu` (e.g. `{"restaurant_id":"R001"}`)
    - `add_to_cart` (e.g. `{"dish_id":"D0001","quantity":1}`)
