@@ -90,5 +90,16 @@ Executed via `scripts/eval-phase8.ts` (`120` restaurants, `3,000` dishes). Machi
   - **Database Validation** (`51989278803`): **`success`** (`70` planned pgTAP assertions across 4 SQL files)
 - **Manual checks still pending:**
   - Physical Chrome/Edge Genie Live microphone & speaker testing ([VOICE_SETUP.md](VOICE_SETUP.md))
+  - Visual browser verification of the `release/ui-polish` redesign (Playwright is not installed locally)
   - External MCP GUI clients (Claude Desktop, Cursor, ChatGPT)
-  - Final approval to merge `release/final-integration` into `main` and deploy to Railway + Vercel
+  - Final approval to merge `release/ui-polish` into `main` and deploy to Render (`render.yaml`) + Vercel (`vercel.json`)
+
+---
+
+## 7. Honest Limitations & Release Notes (`release/ui-polish`)
+
+- **Historical vs. current test scope:** The `24/25` live AI evaluation (`LIVE_EVALUATION_FINAL_RESULTS.json`) and `15/15` live simulated MCP hidden tests were executed **prior to** the `release/ui-polish` frontend redesign and `substitute_cart_item` refinement; they are preserved as historical evidence and **not** claimed as a fresh post-refinement live LLM run. Current verification on `release/ui-polish` is **`32/32` test files, `139/139` automated tests passed**.
+- **Dish substitution rollback semantics:** `substitute_cart_item` uses **add-first ordering with compensating rollback** (pre-validates replacement safety, availability, quantity limits, and intended final cart total; restores previous quantity or removes the replacement if original removal fails). It is **not** a single PostgreSQL atomic transaction/RPC (zero new cloud migrations required).
+- **Simulated order tracking:** Delivery statuses (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) advance deterministically from persisted timestamps (`ORDER_SIM_MODE`); no real GPS or driver telemetry is used.
+- **Browser-dependent voice support:** Genie Live relies on browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition` + `SpeechSynthesis`), which varies by browser and may use the browser vendor's remote recognition service.
+- **Deployment status:** `render.yaml` and `vercel.json` are prepared and validated locally; public production URLs are pending hosting deployment approval.

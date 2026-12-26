@@ -2,6 +2,18 @@
 
 > Do **not** apply remote migrations or deploy without explicit developer approval.
 
+## Render + Vercel handoff
+
+`render.yaml` builds the backend from `docker/backend.Dockerfile` and deliberately leaves secrets
+and public URLs as dashboard-provided values. Set `FRONTEND_URL` to the exact Vercel origin and
+`PUBLIC_BACKEND_URL` to the final Render HTTPS origin; both are required for REST CORS, MCP
+Host/Origin validation, and browser SSE. Set `MULTI_RESTAURANT_CART=true` only when the
+forward-only multi-restaurant migration has already been applied.
+
+`vercel.json` builds the shared package before Vite and rewrites client routes to the SPA entry.
+Set only public build-time values in Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and
+`VITE_SUPABASE_PUBLISHABLE_KEY`. Do not add server or AI secrets to Vercel.
+
 ## Architecture
 
 - **Frontend (`@twiggy/web`):** Vercel (static Vite SPA build)

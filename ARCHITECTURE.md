@@ -126,8 +126,8 @@ These rules will be enforced deterministically in backend code and PostgreSQL co
 ## 7. CI/CD Architecture
 
 - **Active CI (`.github/workflows/ci.yml`):** Runs on every push and PR to `main` — `npm ci`, lint, format check, strict typecheck, Vitest unit/integration tests, dataset validation (`npm run db:seed:validate`), and production builds.
-- **Active Database Workflow (`.github/workflows/database.yml`):** Runs on pushes/PRs to `main` (and manual dispatch) against an isolated local Supabase Docker stack — applies migrations, seeds twice to verify idempotency, verifies row counts, and runs all 31 pgTAP assertions. Requires no cloud secret keys.
-- **Active Docker Workflow (`.github/workflows/docker.yml`):** Runs on pushes/PRs to `main` (and manual dispatch) on GitHub-hosted runners — validates `compose.yaml`, builds backend/frontend images, verifies non-root users and absence of `.env`/secrets, boots containers in shell mode, and smoke-tests `/health`, `/ready` (expected HTTP `503`), `/api/v1/status`, CORS, and SPA route fallback before cleanup.
+- **Active Database Workflow (`.github/workflows/database.yml`):** Runs on pushes/PRs to `main` and `release/**` (and manual dispatch) against an isolated local Supabase Docker stack — applies migrations, seeds twice to verify idempotency, verifies row counts, and runs all 70 planned pgTAP assertions across 4 SQL test files. Requires no cloud secret keys.
+- **Active Docker Workflow (`.github/workflows/docker.yml`):** Runs on pushes/PRs to `main` and `release/**` (and manual dispatch) on GitHub-hosted runners — validates `compose.yaml`, builds backend/frontend images, verifies non-root users and absence of `.env`/secrets, boots containers in shell mode, and smoke-tests `/health`, `/ready` (expected HTTP `503`), `/api/v1/status`, CORS, and SPA route fallback before cleanup.
 - **Staged Templates (Manually Gated):** `e2e.yml`, `security.yml`, `evals.yml`, and `deploy.yml` remain disabled or manual-only until their features and secrets are configured.
 
 ## 8. Key Technology Decisions & Trade-Offs
@@ -137,3 +137,11 @@ These rules will be enforced deterministically in backend code and PostgreSQL co
 - **No Redis / vector DB in Phase 1:** Dataset is 120 restaurants and 3,000 dishes — PostgreSQL relational indexes (`GIN` on `allergens`, B-tree on `city`/`price_paise`) handle filtering deterministically and accurately.
 - **TypeScript 5.9.3 (pinned):** Avoided TS 7.x because `typescript-eslint@8.77.0` currently requires `typescript >=4.8.4 <6.1.0`.
 - **Zod v4 across shared/server:** Single validation source of truth shared between runtime env checks, API contracts, and future MCP schemas.
+
+## 9. Final Release Notes & Architectural Limitations (`release/ui-polish`)
+
+- **Dish substitution (`substitute_cart_item`):** Implemented as **add-first ordering with compensating rollback** (pre-validates replacement safety, availability, quantity limits, and intended final cart total before mutating; restores prior quantity or removes replacement if original removal fails). It is **not** a single atomic PostgreSQL RPC transaction (no new cloud migration added).
+- **Simulated order tracking:** Lifecycle progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) is deterministically derived from persisted timestamps (`ORDER_SIM_MODE`); no real GPS or driver telemetry exists.
+- **Voice support:** Browser-native Web Speech API (`SpeechRecognition` / `SpeechSynthesis`), subject to browser compatibility and vendor remote recognition services.
+- **Code splitting:** Heavy routes (`GeniePage`, `DevelopersPage`, orders, catalog, profile, auth) use `React.lazy()` + `<Suspense>`, reducing the initial entry chunk from `888.59 kB` (`253.33 kB` gzip) to `680.85 kB` (`196.66 kB` gzip).
+- **Deployment status:** `render.yaml` and `vercel.json` are configured; public production deployment awaits approval.
