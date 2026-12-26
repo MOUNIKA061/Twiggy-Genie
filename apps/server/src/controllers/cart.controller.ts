@@ -61,7 +61,9 @@ export function createCartController(options: CartControllerOptions) {
           });
         }
         const parsed = AddCartItemRequestSchema.parse(req.body ?? {});
-        const cart = await addCartItem(resolveAdminClient(), req.auth.userId, parsed);
+        const cart = await addCartItem(resolveAdminClient(), req.auth.userId, parsed, new Date(), {
+          multiRestaurantEnabled: options.env.MULTI_RESTAURANT_CART,
+        });
         res.status(200).json(buildSuccessResponse(cart, getRequestId(req)));
       } catch (error) {
         next(error);

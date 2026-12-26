@@ -49,7 +49,19 @@ export const previewOrderTool = {
       confirmation_id: preview.confirmation_id,
       cart_id: preview.cart_id,
       cart_version: preview.cart_version,
+      is_multi_restaurant: preview.is_multi_restaurant ?? false,
       restaurant: formatMcpRestaurant(preview.restaurant),
+      ...(preview.restaurant_groups
+        ? {
+            restaurant_groups: preview.restaurant_groups.map((g) => ({
+              restaurant: formatMcpRestaurant(g.restaurant),
+              item_count: g.item_count,
+              subtotal_inr: g.subtotal_inr,
+              delivery_fee_inr: g.delivery_fee_inr,
+              estimated_delivery_minutes: g.estimated_delivery_minutes,
+            })),
+          }
+        : {}),
       items: preview.items.map((item) => ({
         dish_id: item.dish_id,
         name: item.name,

@@ -1,5 +1,6 @@
 import { classifyApprovalUtterance } from '@twiggy/shared';
 import { describe, expect, it } from 'vitest';
+import { classifyToolScope } from '../../src/genie/agent.js';
 import {
   DEFAULT_RANKING_WEIGHTS,
   computeWeightedDishScore,
@@ -142,5 +143,13 @@ describe('Phase 8 weighted recommendation engine & decision mode', () => {
     expect(classifyApprovalUtterance('Maybe')).toBe('ambiguous');
     expect(classifyApprovalUtterance('What is the total?')).toBe('ambiguous');
     expect(classifyApprovalUtterance('Yes, confirm my order', 0.4)).toBe('ambiguous');
+  });
+
+  it('routes quantity-based food ordering intents to full scope instead of order-tracking scope', () => {
+    expect(classifyToolScope('order 10 paneer biryanis for the office')).toBe('full');
+    expect(classifyToolScope('order from Spice House 7, whatever they recommend')).toBe('full');
+    expect(classifyToolScope('where is my order?')).toBe('order');
+    expect(classifyToolScope('show my order history')).toBe('order');
+    expect(classifyToolScope('suggest spicy veg food under 300')).toBe('discovery');
   });
 });

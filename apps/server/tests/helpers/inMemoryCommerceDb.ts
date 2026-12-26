@@ -1173,6 +1173,121 @@ export function createInMemoryCommerceClient(
         return { data: orderId, error: null };
       }
 
+      if (fnName === 'place_multi_order_atomic') {
+        const userId = String(params.p_user_id);
+        const confId = String(params.p_confirmation_id);
+        const expectedHash = String(params.p_expected_snapshot_hash);
+        const openMap = (params.p_restaurant_open_map ?? {}) as Record<string, boolean>;
+        const etaMap = (params.p_restaurant_eta_map ?? {}) as Record<string, number>;
+
+        const conf = store.confirmations.get(confId);
+        if (!conf || conf.user_id !== userId) {
+          return { data: null, error: { message: 'CONFIRMATION_INVALID: Not found' } };
+        }
+        if (conf.revoked_at) {
+          return { data: null, error: { message: 'CONFIRMATION_INVALID: Revoked' } };
+        }
+        if (conf.used_at) {
+          return { data: null, error: { message: 'CONFIRMATION_USED: Already used' } };
+        }
+        if (new Date(conf.expires_at).getTime() <= now.getTime()) {
+          return { data: null, error: { message: 'CONFIRMATION_EXPIRED: Expired' } };
+        }
+        if (conf.requires_high_value_approval && !conf.high_value_approved) {
+          return {
+            data: null,
+            error: { message: 'HIGH_VALUE_APPROVAL_REQUIRED: Additional confirmation required' },
+          };
+        }
+        const cart = store.carts.get(conf.cart_id);
+        if (!cart || cart.user_id !== userId || cart.status !== 'active') {
+          return { data: null, error: { message: 'CONFIRMATION_MISMATCH: Cart not active' } };
+        }
+        if (cart.version !== conf.cart_version || conf.snapshot_hash !== expectedHash) {
+          return { data: null, error: { message: 'CONFIRMATION_MISMATCH: Snapshot changed' } };
+        }
+
+        const items = [...store.cartItems.values()].filter((i) => i.cart_id === cart.id);
+        if (items.length === 0) {
+          return { data: null, error: { message: 'EMPTY_CART: Empty cart' } };
+        }
+
+        const restIds = [...new Set(items.map((i) => i.restaurant_id))].sort();
+        // Revalidate ALL restaurants & dishes BEFORE creating ANY order (atomic rollback guarantee!).
+        for (const rId of restIds) {
+          const rest = store.restaurants.get(rId);
+          if (!rest || !rest.is_open || openMap[rId] === false) {
+            return {
+              data: null,
+              error: { message: `RESTAURANT_CLOSED: Restaurant ${rId} closed` },
+            };
+          }
+        }
+        const prof = store.profiles.get(userId);
+        let grandSubtotal = 0;
+        for (const item of items) {
+          const dish = store.dishes.get(item.dish_id);
+          if (!dish || !dish.is_available) {
+            return { data: null, error: { message: `DISH_UNAVAILABLE: ${item.dish_id}` } };
+          }
+          if (prof?.allergens.length && dish.allergens?.some((a) => prof.allergens.includes(a))) {
+            return { data: null, error: { message: `ALLERGEN_CONFLICT: ${item.dish_id}` } };
+          }
+          grandSubtotal += dish.price_paise * item.quantity;
+        }
+        if (grandSubtotal !== conf.approved_total_paise) {
+          return { data: null, error: { message: 'CONFIRMATION_MISMATCH: Prices changed' } };
+        }
+
+        const groupId = randomUUID();
+        const nowIso = now.toISOString();
+        for (const rId of restIds) {
+          const rItems = items.filter((i) => i.restaurant_id === rId);
+          const rSub = rItems.reduce(
+            (s, i) => s + (store.dishes.get(i.dish_id)?.price_paise ?? 0) * i.quantity,
+            0,
+          );
+          const orderId = randomUUID();
+          const order: OrderDbRow = {
+            id: orderId,
+            user_id: userId,
+            restaurant_id: rId,
+            confirmation_id: conf.id,
+            checkout_group_id: groupId,
+            status: 'PLACED',
+            subtotal_paise: rSub,
+            delivery_fee_paise: 0,
+            discount_paise: 0,
+            total_paise: rSub,
+            delivery_address_snapshot:
+              (conf.checkout_snapshot.delivery_address_snapshot as Record<string, unknown>) ?? {},
+            estimated_delivery_minutes: etaMap[rId] ?? 30,
+            cancellation_reason: null,
+            cancelled_at: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          store.orders.set(orderId, order);
+          for (const item of rItems) {
+            const dish = store.dishes.get(item.dish_id)!;
+            store.orderItems.push({
+              id: randomUUID(),
+              order_id: orderId,
+              dish_id: dish.id,
+              dish_name_snapshot: dish.name,
+              unit_price_paise: dish.price_paise,
+              quantity: item.quantity,
+              created_at: nowIso,
+            });
+            store.cartItems.delete(item.id);
+          }
+        }
+        conf.used_at = nowIso;
+        cart.status = 'converted';
+        cart.version += 1;
+        return { data: groupId, error: null };
+      }
+
       if (fnName === 'cancel_order_atomic') {
         const userId = String(params.p_user_id);
         const orderId = String(params.p_order_id);

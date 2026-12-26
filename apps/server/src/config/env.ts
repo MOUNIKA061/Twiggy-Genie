@@ -41,6 +41,11 @@ const envSchema = z.object({
   AI_PROVIDER_COOLDOWN_MS: z.coerce.number().int().min(1000).max(600_000).default(60_000),
   ORDER_SIM_MODE: z.enum(['normal', 'demo']).default('demo'),
   ORDER_SIM_TIME_MULTIPLIER: z.coerce.number().finite().min(1).max(60).default(1),
+  // Keep false until forward-only migration 20261226200000_multi_restaurant_checkout.sql is applied.
+  MULTI_RESTAURANT_CART: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
   GENIE_MAX_STEPS: z.coerce.number().int().min(1).max(20).default(DEFAULT_GENIE_MAX_STEPS),
   GENIE_REQUEST_TIMEOUT_MS: z.coerce
     .number()

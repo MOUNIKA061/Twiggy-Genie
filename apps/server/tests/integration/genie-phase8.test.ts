@@ -71,5 +71,18 @@ describe('Phase 8 instant fast paths & multi-restaurant migration invariants', (
     expect(sql).toContain('alter column restaurant_id drop not null');
     expect(sql).not.toMatch(/\bdrop\s+table\b/i);
     expect(sql).not.toMatch(/\btruncate\b/i);
+
+    const pgtapSql = readFileSync(pgtapPath, 'utf8');
+    expect(pgtapSql).toContain('col_is_null(');
+    expect(pgtapSql).not.toContain('col_is_nullable(');
+    expect(pgtapSql).toContain('place_multi_order_atomic');
+
+    const rlsSql = readFileSync(
+      path.join(REPO_ROOT, 'supabase/tests/rls_and_isolation_test.sql'),
+      'utf8',
+    );
+    expect(rlsSql).toContain('rowsecurity = false');
+    expect(rlsSql).toContain('tables_are(');
+    expect(rlsSql).toContain('checkout_groups_select_own');
   });
 });

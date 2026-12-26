@@ -233,3 +233,34 @@ This document records actual AI assistance used during development.
 - Forward-only migration `20261226200000_multi_restaurant_checkout.sql` has **not** been applied to Supabase Cloud yet; single-restaurant cart runtime remains active until approved and migrated.
 - The 40/40 evaluation score reflects deterministic guardrail/ranker correctness, not 40 live LLM turns.
 - Remote GitHub Actions runs (`database.yml`, `docker.yml`) and physical Chrome/Edge microphone/speaker verification remain pending.
+
+## Phase 8.1 — Multi-Restaurant Runtime, pgTAP CI Fixes & Live 25-Intent Evaluation (2026-12-26)
+
+### Task Performed
+
+- Completed multi-restaurant cart and grouped checkout runtime across `cart.service.ts`, `order.service.ts`, `commerce.repository.ts`, `cart.controller.ts`, `approvalController.ts`, and `packages/shared/src/schemas/commerce.ts` behind `MULTI_RESTAURANT_CART` (default `false` until Migration 6 is approved and applied to Supabase Cloud).
+- Implemented `place_multi_order_atomic` in `inMemoryCommerceDb.ts` and added `apps/server/tests/integration/multi-restaurant.test.ts` (3-restaurant cart, independent edit/remove, combined budget `422`, concurrent duplicate `[201, 409]`, historical price preservation, cross-user `404`, independent cancellation, atomic rollback on closed restaurant, allergen rejection, and high-value combined approval).
+- Fixed GitHub Actions pgTAP failures: replaced invalid `col_is_nullable` with `col_is_null` and expanded `supabase/tests/multi_restaurant_checkout_test.sql` to 19 assertions (including behavioral `place_multi_order_atomic` rollback/execution); updated `supabase/tests/rls_and_isolation_test.sql` RLS table count `11` → `12`; added static regression guard in `genie-phase8.test.ts`.
+- Executed live 25-intent end-to-end evaluation (`data/intents.json` #1–#25) through `POST /api/chat` against Supabase Cloud, `gemini-3.5-flash-lite`, and live Groq failover (`openai/gpt-oss-20b`): **`24/25` (`96.0%`), `0` constraint violations, `0` unauthorized orders, `p50=10,470 ms`, `p95=29,979 ms`, `$0.058014` est. cost** (`docs/LIVE_EVALUATION_RESULTS.json`, `docs/EVALUATION_REPORT.md`).
+
+### Known Limitations
+
+- Forward-only SQL migration `20261226200000_multi_restaurant_checkout.sql` has **not** been applied to Supabase Cloud yet (`MULTI_RESTAURANT_CART=false`).
+- Intent `#15` hit `AI_PROVIDER_ERROR` during rapid back-to-back live evaluation; intent `#5` lacked `discover_dishes` in tool scope (`tools: []`); intents `#12`/`#19` returned 6 alternative cards after egg-allergy refusal.
+- GitHub Actions `database.yml` and `docker.yml` require push/re-run to verify remotely; physical microphone/speaker testing and external MCP GUI clients remain pending.
+
+## Final Release Integration, Cloud Migration 6 & Live Verification (2026-12-27)
+
+### Task Performed
+
+- Fixed GitHub Actions pgTAP failures (`col_is_null`, dynamic `rowsecurity = false = 0`, `tables_are` 12 tables, `policies_are` `checkout_groups_select_own`) on `main` (`0022cc1`) and merged behavioral `place_multi_order_atomic` assertions (2- & 3-restaurant checkout, combined total, historical price preservation) on `release/final-integration` (`8e40740`, `70` planned assertions — all 3 CI workflows green).
+- Completed MCP multi-restaurant support (`add_to_cart`, `view_cart`, `preview_order`, `place_order`), multi-restaurant canonical snapshot hash & max ETA, `classifyToolScope` fix for `"order 10 paneer biryanis"`, multi-order fast-path summaries, `vitest.config.ts` worker cap (`maxWorkers: CI ? 2 : 4`), feature-flag rollback safety test, `docs/DEPLOYMENT.md`, and `docs/TECHNICAL_WALKTHROUGH.md`.
+- Created and checksum-verified a paginated JSON logical backup of all 11 tables outside the Git repo (`C:\Users\mouni\.twiggy-backups\pre-migration-6-20261227`), applied Migration 6 (`20261226200000_multi_restaurant_checkout.sql`) to Supabase Cloud (`hidsitsmmiknfbzcxted`), verified all 12 tables, unchanged counts, and `anon` RPC denial (`42501`).
+- Verified live single-restaurant (`MULTI_RESTAURANT_CART=false`) and multi-restaurant (`MULTI_RESTAURANT_CART=true`) cloud checkouts (2-rest concurrent `[201, 409]`, 3-rest combined budget `422`, 3-rest atomic checkout, independent cancel `1 CANCELLED / 2 PLACED`, duplicate `409`) plus live `/mcp` 8-tool discovery and 2-restaurant cart.
+- Saved reproducible `scripts/eval-live-25.mjs` and executed paced 25-intent live evaluation (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`): **`24/25` (`96.0%`), `0` violations, `0` unauthorized/duplicate orders, `p50=10,703 ms`, `p95=26,437 ms`, `$0.056381` est. cost** (`#5` fixed; `#17` hit `AI_TIMEOUT`).
+
+### Known Limitations
+
+- Physical Chrome/Edge microphone/speaker testing and external MCP GUI clients (Claude Desktop, Cursor, ChatGPT) remain manual pending checks.
+- Intent `#17` timed out at `61,825 ms` (`AI_TIMEOUT`, `0` violations) during late-night evaluation.
+- Final merge into `main` and Railway/Vercel production deployment await explicit release approval.

@@ -34,6 +34,7 @@ export const placeOrderTool = {
 
     return {
       order_id: order.id,
+      ...(order.checkout_group_id ? { checkout_group_id: order.checkout_group_id } : {}),
       status: order.status,
       restaurant_id: order.restaurant_id,
       restaurant_name: order.restaurant_name,

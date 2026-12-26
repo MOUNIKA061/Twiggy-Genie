@@ -1,0 +1,73 @@
+# Twiggy Genie — Production Deployment Guide
+
+> Do **not** apply remote migrations or deploy without explicit developer approval.
+
+## Architecture
+
+- **Frontend (`@twiggy/web`):** Vercel (static Vite SPA build)
+- **Backend & MCP (`@twiggy/server`):** Railway (Node.js 22 / Express 5 / Streamable HTTP `/mcp` + SSE `/api/chat`, `/api/orders/:id/events`)
+- **Database & Auth:** Supabase Cloud (PostgreSQL 17, Auth, RLS)
+
+## Environment Variables (Names Only — Never Commit Values)
+
+### Frontend (Vercel)
+
+- `VITE_API_BASE_URL` (e.g. `https://<railway-backend-domain>`)
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+
+> Never put `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, or `GROQ_API_KEY` in Vercel/frontend env vars.
+
+### Backend (Railway)
+
+- `NODE_ENV=production`
+- `HOST=0.0.0.0`
+- `PORT=4000` (or Railway-injected `$PORT`)
+- `LOG_LEVEL=info`
+- `FRONTEND_URL=https://<vercel-frontend-domain>`
+- `PUBLIC_BACKEND_URL=https://<railway-backend-domain>`
+- `MCP_ALLOWED_HOSTS=<railway-backend-domain>`
+- `MCP_ALLOWED_ORIGINS=https://<vercel-frontend-domain>,https://<railway-backend-domain>`
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SECRET_KEY` _(server-only)_
+- `GEMINI_API_KEY` _(server-only)_
+- `GEMINI_MODEL=gemini-3.5-flash-lite`
+- `GROQ_API_KEY` _(optional fallback, server-only)_
+- `GROQ_MODEL=openai/gpt-oss-20b` _(optional fallback)_
+- `AI_PRIMARY_PROVIDER=gemini`
+- `AI_FALLBACK_PROVIDER=groq`
+- `MULTI_RESTAURANT_CART=false` _(flip to `true` only AFTER Migration 6 is applied and verified)_
+- `CONFIRMATION_TTL_SECONDS=300`
+- `HIGH_VALUE_ORDER_THRESHOLD=2000`
+- `ORDER_SIM_MODE=normal` _(or `demo` with `ORDER_SIM_TIME_MULTIPLIER` for accelerated demo)_
+
+## Build & Start Commands
+
+- **Shared + Backend build:** `npm ci && npm run build --workspace=@twiggy/shared && npm run build --workspace=@twiggy/server`
+- **Backend start:** `node apps/server/dist/index.js`
+- **Backend health check:** `GET /health` (liveness, HTTP `200`)
+- **Backend readiness check:** `GET /ready` (Supabase Auth + DB + AI config)
+- **Frontend build:** `npm ci && npm run build --workspace=@twiggy/shared && npm run build --workspace=@twiggy/web`
+- **Frontend output dir:** `apps/web/dist`
+
+## Safe Deployment & Migration Sequence
+
+1. Verify all 3 GitHub Actions workflows (`CI`, `Docker Validation`, `Database Validation`) are green on the release commit.
+2. Take/verify a Supabase Cloud database backup point before schema changes.
+3. With explicit developer approval, inspect and apply pending Migration 6:
+   ```bash
+   npx supabase migration list --remote
+   npx supabase migration up --remote
+   ```
+4. Confirm `public.checkout_groups`, `orders.checkout_group_id`, nullable `carts.restaurant_id`, and `public.place_multi_order_atomic` exist and RLS is enabled.
+5. Deploy Railway backend with `MULTI_RESTAURANT_CART=false` first, verify `/health`, `/ready`, and `/mcp` discovery.
+6. Flip `MULTI_RESTAURANT_CART=true` on Railway, redeploy/restart, and smoke-test a 2-restaurant cart & grouped checkout using a disposable eval account.
+7. Deploy Vercel frontend with `VITE_API_BASE_URL` pointing to Railway and configure Supabase Auth redirect URLs (`https://<vercel-frontend-domain>/reset-password`, `/login`).
+8. Verify HTTPS microphone access for Genie Live on the deployed Vercel origin.
+
+## Rollback Plan
+
+- **Runtime rollback (instant, zero data loss):** Set `MULTI_RESTAURANT_CART=false` on Railway and restart — existing single-restaurant checkout (`place_order_atomic`) and all historical orders remain intact.
+- **App rollback:** Roll back Railway/Vercel to the previous green deployment (`0022cc1` baseline).
+- **Schema safety:** Migration 6 is forward-only and non-destructive (no tables dropped, no existing orders deleted); never run `supabase db reset` on Supabase Cloud.

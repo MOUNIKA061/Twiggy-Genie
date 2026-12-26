@@ -101,7 +101,8 @@ export async function loadActivePendingApproval(
     return null;
   }
 
-  const restaurant = await findRestaurantById(adminClient, cart.restaurant_id);
+  const primaryRestId = cart.restaurant_id ?? null;
+  const restaurant = primaryRestId ? await findRestaurantById(adminClient, primaryRestId) : null;
   const rawItems = Array.isArray(conf.checkout_snapshot.items)
     ? (conf.checkout_snapshot.items as Array<{
         dish_id: string;
@@ -124,8 +125,8 @@ export async function loadActivePendingApproval(
     conversation_id: conversationId,
     cart_id: conf.cart_id,
     cart_version: conf.cart_version,
-    restaurant_id: cart.restaurant_id,
-    restaurant_name: restaurant?.name ?? cart.restaurant_id,
+    restaurant_id: primaryRestId ?? 'MULTI',
+    restaurant_name: restaurant?.name ?? primaryRestId ?? 'Multiple restaurants',
     items: rawItems.map((i) => ({
       dish_id: i.dish_id,
       name: i.dish_id,

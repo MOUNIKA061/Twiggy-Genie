@@ -158,20 +158,29 @@ export function isNegatedCancelRequest(message: string): boolean {
 
 export function classifyToolScope(message: string): GenieToolScope {
   const m = message.trim().toLowerCase();
-  const mentionsOrder =
-    /\b(order|orders|track|cancel|delivered|reorder|previous|yesterday|last meal|history|eta)\b/.test(
+  const isOrderManagement =
+    /\b(track|cancel|delivered|reorder|previous|yesterday|last meal|history|eta|order status|where is my order|my orders|recent orders)\b/.test(
       m,
     );
+  const isOrderingFoodPhrase =
+    /\border\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an|some|me|from)\b/.test(
+      m,
+    );
+  const mentionsOrder =
+    isOrderManagement || (/\b(order|orders)\b/.test(m) && !isOrderingFoodPhrase);
   const mentionsCartMutation =
     /\b(add|cart|make it|quantity|update|remove|delete|clear|preview|checkout|place|buy|isko)\b/.test(
       m,
-    );
+    ) || isOrderingFoodPhrase;
   const looksLikeSearch =
     /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|eat|hungry|under|below|i want|feel like|craving|chahiye|karo)\b/.test(
       m,
     ) || /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
 
-  // Explicit "Get me Masala Dosa from R001 and prepare a preview" stays full scope.
+  // Explicit "Get me Masala Dosa from R001 and prepare a preview" or "order 10 paneer biryanis" stays full scope.
+  if (isOrderManagement && !mentionsCartMutation) {
+    return 'order';
+  }
   if (looksLikeSearch && !mentionsOrder && !mentionsCartMutation) {
     return 'discovery';
   }
@@ -469,7 +478,9 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     const replyText =
       cart.items.length === 0
         ? 'Your cart is currently empty. Ask me to suggest dishes whenever you are ready!'
-        : `Your cart from **${cart.restaurant?.name ?? 'your restaurant'}** has **${cart.item_count}** item(s) totaling **₹${cart.total_inr}** (est. ~${cart.estimated_delivery_minutes ?? 30} min ETA).`;
+        : cart.is_multi_restaurant && cart.restaurant_groups && cart.restaurant_groups.length > 1
+          ? `Your cart has **${cart.item_count}** item(s) across **${cart.restaurant_groups.length} restaurants** (${cart.restaurant_groups.map((g) => `${g.restaurant.name}: ₹${g.subtotal_inr}`).join(', ')}) totaling **₹${cart.total_inr}** (max est. ~${cart.estimated_delivery_minutes ?? 30} min ETA; orders may arrive separately).`
+          : `Your cart from **${cart.restaurant?.name ?? 'your restaurant'}** has **${cart.item_count}** item(s) totaling **₹${cart.total_inr}** (est. ~${cart.estimated_delivery_minutes ?? 30} min ETA).`;
     emit({ type: 'text_delta', delta: replyText });
     const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
     const metrics: GenieTurnMetrics = {
@@ -542,7 +553,19 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     let replyText: string;
     if (latestOrders.length === 0) {
       replyText = "You haven't placed any orders yet.";
-    } else if (activeOrders.length > 0) {
+    } else if (activeOrders.length > 1) {
+      const summaries = activeOrders.slice(0, 5).map((o) => {
+        const rem = computeRemainingEtaMinutes(
+          o.status,
+          o.created_at,
+          o.estimated_delivery_minutes,
+          nowFn(),
+          { ...lifecycleOpts, estimatedDeliveryMinutes: o.estimated_delivery_minutes },
+        );
+        return `**${o.restaurant_name ?? o.restaurant_id}** (₹${o.total_inr}): **${o.status}** (~${rem} min remaining)`;
+      });
+      replyText = `You have **${activeOrders.length} active orders** (simulated lifecycle): ${summaries.join('; ')}.`;
+    } else if (activeOrders.length === 1) {
       const top = activeOrders[0]!;
       const rem = computeRemainingEtaMinutes(
         top.status,

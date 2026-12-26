@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 8 — Final Intelligence, Multi-Restaurant Checkout Migration, Evaluation & Reliability (Local Implementation Complete).** Adds weighted recommendation engine (`30%` rating / `30%` spice / `15%` price / `15%` speed / `10%` meal-time) with decision-first **Best Pick + 2 distinct alternatives**, unified text+voice approval interceptor eliminating repeated confirmations and flickering, instant greeting fast path, forward-only multi-restaurant checkout SQL migration (`20261226200000_multi_restaurant_checkout.sql`, **pending approval before applying to Supabase Cloud**) + pgTAP tests, grouped multi-restaurant `CartPanel` UI, and 40-intent deterministic evaluation (`docs/EVALUATION_REPORT.md`, `docs/EVALUATION_RESULTS.json`). **127/127** automated tests pass.
+> **Current status:** **Final Release Candidate (`release/final-integration`) — Migration 6 Applied & Live Cloud Verified.** All 6 SQL migrations are applied on Supabase Cloud (`Twiggy-Genie`), `MULTI_RESTAURANT_CART=true` live 2- and 3-restaurant atomic checkouts + Streamable HTTP `/mcp` multi-restaurant carts are verified against real PostgreSQL rows, all 3 GitHub Actions workflows passed (`8e40740`, `70` planned pgTAP assertions), **40/40** deterministic engine eval passed (`docs/EVALUATION_RESULTS.json`), and **24/25 (`96.0%`, `0` violations, `0` unauthorized/duplicate orders)** final paced live AI eval passed (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`, `scripts/eval-live-25.mjs`, `docs/EVALUATION_REPORT.md`). Pending final merge into `main`, production Railway/Vercel deploy, and manual mic/speaker voice check.
 
 ## Technology Stack
 
