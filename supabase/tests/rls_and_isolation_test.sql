@@ -4,7 +4,7 @@
 -- Note: Not yet executed locally because Docker is unavailable on the development machine.
 
 begin;
-select plan(14);
+select plan(22);
 
 -- Setup fixtures as postgres/superuser before switching roles.
 insert into auth.users (id, email)
@@ -34,6 +34,15 @@ values (
   1, 12000, '{}'::jsonb, repeat('b', 64), now() + interval '5 minutes'
 );
 
+insert into public.checkout_groups (
+  id, user_id, confirmation_id, status, subtotal_paise, delivery_fee_paise, discount_paise, total_paise, order_count
+) values (
+  'c9000000-0000-0000-0000-000000000001',
+  'bbbbbbbb-0000-0000-0000-000000000002',
+  'cf000000-0000-0000-0000-000000000001',
+  'PLACED', 12000, 0, 0, 12000, 1
+);
+
 insert into public.orders (id, user_id, restaurant_id, confirmation_id, status, subtotal_paise, delivery_fee_paise, discount_paise, total_paise, delivery_address_snapshot, estimated_delivery_minutes)
 values (
   '0d000000-0000-0000-0000-000000000001',
@@ -52,11 +61,39 @@ values ('c0000000-0000-0000-0000-000000000002', 'user', 'Bob secret message');
 insert into public.mcp_tokens (user_id, label, token_hash, token_prefix)
 values ('aaaaaaaa-0000-0000-0000-000000000001', 'Alice token', repeat('f', 64), 'twg_test_1234');
 
--- 1. All 11 public tables have RLS enabled
+-- 1. Every table in public schema has RLS enabled (no hardcoded table count)
 select is(
-  (select count(*)::int from pg_tables where schemaname = 'public' and rowsecurity = true),
-  11,
-  'All 11 tables in public schema have Row-Level Security enabled'
+  (select count(*)::int from pg_catalog.pg_tables where schemaname = 'public' and rowsecurity = false),
+  0,
+  'Every table in public schema has Row-Level Security enabled'
+);
+
+-- 2. Separately verify all 12 expected application tables exist in public schema
+select tables_are(
+  'public',
+  array[
+    'cart_items',
+    'carts',
+    'checkout_groups',
+    'confirmations',
+    'conversations',
+    'dishes',
+    'mcp_tokens',
+    'messages',
+    'order_items',
+    'orders',
+    'profiles',
+    'restaurants'
+  ],
+  'All 12 expected application tables exist in public schema'
+);
+
+-- 3. checkout_groups enforces only the select-own RLS policy
+select policies_are(
+  'public',
+  'checkout_groups',
+  array['checkout_groups_select_own'],
+  'checkout_groups has only the select-own RLS policy'
 );
 
 -- Switch to authenticated User A
@@ -122,7 +159,36 @@ select throws_ok(
   'Authenticated user cannot insert directly into orders'
 );
 
--- 10. User A cannot mark confirmation as used
+-- 12-15. checkout_groups isolation and write privilege restrictions
+select is(
+  (select count(*)::int from public.checkout_groups),
+  0,
+  'User A cannot read User B checkout_groups'
+);
+
+select throws_ok(
+  $$insert into public.checkout_groups (user_id, confirmation_id, status, subtotal_paise, delivery_fee_paise, discount_paise, total_paise, order_count)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', 'cf000000-0000-0000-0000-000000000001', 'PLACED', 12000, 0, 0, 12000, 1)$$,
+  '42501',
+  null,
+  'Authenticated user cannot insert directly into checkout_groups'
+);
+
+select throws_ok(
+  $$update public.checkout_groups set status = 'CANCELLED' where id = 'c9000000-0000-0000-0000-000000000001'$$,
+  '42501',
+  null,
+  'Authenticated user cannot update checkout_groups directly'
+);
+
+select throws_ok(
+  $$delete from public.checkout_groups where id = 'c9000000-0000-0000-0000-000000000001'$$,
+  '42501',
+  null,
+  'Authenticated user cannot delete checkout_groups directly'
+);
+
+-- 16. User A cannot mark confirmation as used
 select throws_ok(
   $$update public.confirmations set used_at = now() where id = 'cf000000-0000-0000-0000-000000000001'$$,
   '42501',
@@ -151,16 +217,34 @@ select throws_ok(
   'Authenticated user cannot read mcp_tokens or token_hash'
 );
 
+-- Switch to authenticated User B (owner) to verify select-own policy permits owner read
+set local request.jwt.claims = '{"sub":"bbbbbbbb-0000-0000-0000-000000000002","role":"authenticated"}';
+
+-- 20. User B can read their own checkout_groups row
+select is(
+  (select count(*)::int from public.checkout_groups),
+  1,
+  'Authenticated owner can read their own checkout_groups row'
+);
+
 -- Switch to anon role
 reset role;
 set local role anon;
 
--- 13. Anon cannot read private profiles
+-- 21. Anon cannot read private profiles
 select throws_ok(
   $$select * from public.profiles$$,
   '42501',
   null,
   'Anonymous role has no privilege to read profiles'
+);
+
+-- 22. Anon cannot read checkout_groups
+select throws_ok(
+  $$select * from public.checkout_groups$$,
+  '42501',
+  null,
+  'Anonymous role has no privilege to read checkout_groups'
 );
 
 reset role;

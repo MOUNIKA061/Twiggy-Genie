@@ -6,10 +6,10 @@ select plan(8);
 
 select has_table('public', 'checkout_groups', 'checkout_groups table exists');
 select has_column('public', 'orders', 'checkout_group_id', 'orders.checkout_group_id column exists');
-select col_is_nullable('public', 'carts', 'restaurant_id', 'carts.restaurant_id is nullable for multi-restaurant carts');
+select col_is_null('public', 'carts', 'restaurant_id', 'carts.restaurant_id is nullable for multi-restaurant carts');
 select has_function('public', 'place_multi_order_atomic', array['uuid', 'uuid', 'text', 'jsonb', 'jsonb'], 'place_multi_order_atomic RPC exists');
 select ok(
-  (select relrowsecurity from pg_class where oid = 'public.checkout_groups'::regclass),
+  (select relrowsecurity from pg_catalog.pg_class where oid = 'public.checkout_groups'::regclass),
   'RLS is enabled on checkout_groups'
 );
 select ok(
