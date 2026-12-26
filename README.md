@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 8.1 — Multi-Restaurant Runtime, Rollback Tests & Live 25-Intent Evaluation (Local Implementation Complete).** Adds `MULTI_RESTAURANT_CART` runtime support (default `false` until Migration 6 `20261226200000_multi_restaurant_checkout.sql` is approved and applied to Supabase Cloud), `place_multi_order_atomic` integration & rollback tests, pgTAP CI fixes (`col_is_null`, `12`-table RLS count, 19 behavioral multi-restaurant assertions), **133/133** passing automated tests (`32/32` files), **40/40** deterministic guardrail/ranker eval (`docs/EVALUATION_RESULTS.json`), and **24/25 (`96.0%`, `0` violations, `0` unauthorized orders)** live end-to-end Genie API eval (`docs/LIVE_EVALUATION_RESULTS.json`, `docs/EVALUATION_REPORT.md`).
+> **Current status:** **Final Release Candidate (`release/final-integration`) — Migration 6 Applied & Live Cloud Verified.** All 6 SQL migrations are applied on Supabase Cloud (`Twiggy-Genie`), `MULTI_RESTAURANT_CART=true` live 2- and 3-restaurant atomic checkouts + Streamable HTTP `/mcp` multi-restaurant carts are verified against real PostgreSQL rows, all 3 GitHub Actions workflows passed (`8e40740`, `70` planned pgTAP assertions), **40/40** deterministic engine eval passed (`docs/EVALUATION_RESULTS.json`), and **24/25 (`96.0%`, `0` violations, `0` unauthorized/duplicate orders)** final paced live AI eval passed (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`, `scripts/eval-live-25.mjs`, `docs/EVALUATION_REPORT.md`). Pending final merge into `main`, production Railway/Vercel deploy, and manual mic/speaker voice check.
 
 ## Technology Stack
 
