@@ -18,6 +18,28 @@ export interface SafetyEvaluationResult {
   conflictingAllergens?: Allergen[];
 }
 
+const DIET_STRICTNESS: Record<Diet, number> = {
+  nonveg: 0,
+  eggetarian: 1,
+  veg: 2,
+  jain: 3,
+};
+
+/**
+ * Returns the stricter of the authenticated user's saved diet and an optional
+ * caller-supplied filter so client requests can narrow results safely but
+ * never weaken saved dietary restrictions.
+ */
+export function resolveEffectiveDiet(
+  savedDiet: Diet | null | undefined,
+  requestedDiet: Diet | null | undefined,
+): Diet | undefined {
+  if (savedDiet && requestedDiet) {
+    return DIET_STRICTNESS[savedDiet] >= DIET_STRICTNESS[requestedDiet] ? savedDiet : requestedDiet;
+  }
+  return savedDiet ?? requestedDiet ?? undefined;
+}
+
 export function isDishCompatibleWithDiet(
   dish: Pick<DishSafetyInput, 'veg_type' | 'jain_friendly'>,
   diet: Diet,

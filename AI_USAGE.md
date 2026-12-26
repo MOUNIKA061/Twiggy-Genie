@@ -136,3 +136,25 @@ This document records actual AI assistance used during development.
 
 - Authenticated write benchmarks (`POST /api/cart/items`, `PATCH`, `DELETE`, `preview`, `place_order`) were intentionally not run against Supabase Cloud without an approved disposable test account; reproducible instructions are included in `docs/PERFORMANCE.md`.
 - Kept official `anonClient.auth.getUser(accessToken)` for cryptographic verification and revocation safety rather than introducing local JWT caching.
+
+## Phase 5 — Remote Streamable HTTP MCP Server, Authentication & Tool Integration (2026-12-26)
+
+### Task Performed
+
+- Installed pinned official MCP TypeScript v2 packages in `@twiggy/server`: `@modelcontextprotocol/server@2.6.0`, `@modelcontextprotocol/node@2.1.3` (runtime), and `@modelcontextprotocol/client@2.6.0` (dev dependency for real-HTTP protocol tests). Zero LLM SDKs added.
+- Added shared strict Zod v4 MCP tool input schemas and types (`packages/shared/src/schemas/mcp.ts`, `packages/shared/src/types/mcp.ts`) rejecting unknown fields such as spoofed `user_id`, client-supplied prices, and `high_value_approved: true`.
+- Enhanced `dietAllergen.ts` with `resolveEffectiveDiet()` (never weakens saved restrictions) and `catalog.service.ts` / `catalog.repository.ts` to support dish-level `max_price` and user allergen filtering in a single batched query (no N+1).
+- Implemented stateless Streamable HTTP MCP server under `apps/server/src/mcp/` (`server.ts`, `transport.ts`, `auth.ts`, `context.ts`, `errors.ts`, `registry.ts`, and all 8 tools in `tools/`), serving both modern `2026-07-28` and legacy `2025-era` stateless Streamable HTTP clients with per-request `McpServer` instances and `AsyncLocalStorage` request-scoped trusted identity.
+- Added Host DNS-rebinding protection (`validateHostHeader`), exact Origin allowlist validation (`MCP_ALLOWED_ORIGINS` / `MCP_ALLOWED_HOSTS`), dedicated `/mcp` CORS middleware (skipping global REST CORS), and sanitized Pino timing/tool logs.
+- Stripped `high_value_challenge` from MCP `preview_order` output so external LLM/MCP clients cannot self-approve high-value orders above `₹2,000`.
+- Updated `DevelopersPage.tsx` with environment-aware `/mcp` endpoint URL, transport/auth summary, copyable generic client config, Inspector command (`npx @modelcontextprotocol/inspector@2.21.0`), and tool directory.
+- Added unit tests (`mcp-auth.test.ts`, `mcp-tools.test.ts`), real-HTTP protocol/security/commerce integration suites (`mcp-protocol.test.ts`, `mcp-security.test.ts`, `mcp-commerce-flow.test.ts`) using `@modelcontextprotocol/client`, plus shared deterministic test helper (`inMemoryCommerceDb.ts`).
+- Added `docs/MCP_SETUP.md` and `docs/MCP_TOOLS.md`, and updated `README.md`, `ARCHITECTURE.md`, and `AI_USAGE.md`.
+
+### Known Limitations
+
+- The original external India AI Open Round 2 problem statement document is not stored in this repository; requirements verification is limited to `data/README.md`, `ARCHITECTURE.md`, and `docs/COMMERCE_API.md`.
+- OAuth 2.1 / RFC 9728 MCP authorization is not implemented (bearer token auth only).
+- External client compatibility (Claude Desktop, Cursor, ChatGPT) has not been manually verified yet.
+- Real PostgreSQL concurrency/rollback tests remain in pgTAP (`supabase/tests/`) and require GitHub Actions because Docker is unavailable locally.
+- High-value order approval requires trusted web app interaction (`POST /api/orders/confirmations/:id/approve-high-value`) and cannot be completed solely through the 8 MCP tools.

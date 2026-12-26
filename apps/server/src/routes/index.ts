@@ -16,6 +16,8 @@ import {
   type SupabaseJwtVerifier,
 } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
+import type { McpTokenVerifier } from '../mcp/auth.js';
+import { createMcpRouter } from '../mcp/transport.js';
 import type { EvalUserProvisioner } from '../services/evalAuth.service.js';
 
 export interface RouteDependencies {
@@ -24,6 +26,8 @@ export interface RouteDependencies {
   getAnonClient?: () => SupabaseClient;
   getAdminClient?: () => SupabaseClient;
   getEvalProvisioner?: (adminClient: SupabaseClient) => EvalUserProvisioner;
+  verifyMcpToken?: McpTokenVerifier;
+  now?: () => Date;
 }
 
 export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependencies = {}): Router {
@@ -116,6 +120,18 @@ export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependen
 
   // Public competition evaluation user + token endpoint (rate-limited)
   router.post(API_PATHS.evalToken, evalRateLimiter, evalController.issueToken);
+
+  // Remote Streamable HTTP MCP server (Bearer MCP token authenticated)
+  router.use(
+    API_PATHS.mcp,
+    createMcpRouter({
+      env,
+      logger,
+      ...(deps.getAdminClient ? { getAdminClient: deps.getAdminClient } : {}),
+      ...(deps.verifyMcpToken ? { verifyToken: deps.verifyMcpToken } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    }),
+  );
 
   return router;
 }

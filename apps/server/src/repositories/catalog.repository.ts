@@ -72,36 +72,33 @@ export async function listDishesByRestaurant(
   return (data ?? []) as DishDbRow[];
 }
 
+export interface DietDishSummaryRow {
+  restaurant_id: string;
+  veg_type: DishVegType;
+  jain_friendly: boolean;
+  prep_minutes: number;
+  price_paise?: number;
+  allergens?: Allergen[] | null;
+}
+
 /**
  * Fetches diet-compatible summary rows across restaurants in ONE query (avoids N+1).
  */
 export async function listDietDishSummaries(
   client: SupabaseClient,
   restaurantIds: ReadonlyArray<string>,
-): Promise<
-  Array<{
-    restaurant_id: string;
-    veg_type: DishVegType;
-    jain_friendly: boolean;
-    prep_minutes: number;
-  }>
-> {
+): Promise<DietDishSummaryRow[]> {
   if (restaurantIds.length === 0) return [];
   const { data, error } = await measureDbCall(() =>
     client
       .from('dishes')
-      .select('restaurant_id, veg_type, jain_friendly, prep_minutes')
+      .select('restaurant_id, veg_type, jain_friendly, prep_minutes, price_paise, allergens')
       .in('restaurant_id', [...restaurantIds])
       .eq('is_available', true),
   );
 
   if (error) throw error;
-  return (data ?? []) as Array<{
-    restaurant_id: string;
-    veg_type: DishVegType;
-    jain_friendly: boolean;
-    prep_minutes: number;
-  }>;
+  return (data ?? []) as DietDishSummaryRow[];
 }
 
 export async function findDishById(

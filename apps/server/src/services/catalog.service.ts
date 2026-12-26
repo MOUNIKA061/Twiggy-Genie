@@ -8,7 +8,11 @@ import {
   type RestaurantDto,
   type RestaurantQuery,
 } from '@twiggy/shared';
-import { evaluateDishSafety, isDishCompatibleWithDiet } from '../guardrails/dietAllergen.js';
+import {
+  evaluateDishSafety,
+  isDishCompatibleWithDiet,
+  resolveEffectiveDiet,
+} from '../guardrails/dietAllergen.js';
 import { evaluateRestaurantAvailability } from '../guardrails/openingHours.js';
 import {
   findDishById,
@@ -101,18 +105,27 @@ export function toDishDto(
   };
 }
 
+export interface SearchRestaurantsOptions {
+  /** Optional dish-level max price filter in INR (e.g. from MCP search_restaurants). */
+  maxDishPriceInr?: number;
+}
+
 export async function searchRestaurants(
   client: SupabaseClient,
   query: RestaurantQuery,
   userContext: UserLocationAndSafety = {},
   now: Date = new Date(),
+  options: SearchRestaurantsOptions = {},
 ): Promise<{
   restaurants: RestaurantDto[];
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }> {
   setTimingOperation('search_restaurants');
   const allRows = await listAllRestaurants(client);
-  const effectiveDiet = query.diet ?? userContext.diet ?? undefined;
+  const effectiveDiet = resolveEffectiveDiet(userContext.diet, query.diet);
+  const userAllergens = userContext.allergens ?? [];
+  const maxDishPricePaise =
+    options.maxDishPriceInr !== undefined ? options.maxDishPriceInr * 100 : undefined;
 
   // Apply basic attribute filters before computing dish summaries.
   const searchLower = query.q?.toLowerCase();
@@ -126,9 +139,11 @@ export async function searchRestaurants(
     return true;
   });
 
-  // Single batched dish query (avoids N+1) for diet filtering and min prep time ETA.
+  // Single batched dish query (avoids N+1) for diet, allergen, dish-price filtering and min prep time ETA.
   const minPrepByRestaurant = new Map<string, number>();
-  const dietMatchRestaurants = new Set<string>();
+  const eligibleRestaurants = new Set<string>();
+  const requiresDishFilter =
+    effectiveDiet !== undefined || userAllergens.length > 0 || maxDishPricePaise !== undefined;
 
   if (candidates.length > 0) {
     const summaries = await listDietDishSummaries(
@@ -140,14 +155,48 @@ export async function searchRestaurants(
       if (currentMin === undefined || s.prep_minutes < currentMin) {
         minPrepByRestaurant.set(s.restaurant_id, s.prep_minutes);
       }
-      if (!effectiveDiet || isDishCompatibleWithDiet(s, effectiveDiet)) {
-        dietMatchRestaurants.add(s.restaurant_id);
+
+      if (!requiresDishFilter) {
+        eligibleRestaurants.add(s.restaurant_id);
+        continue;
       }
+
+      if (effectiveDiet && !isDishCompatibleWithDiet(s, effectiveDiet)) {
+        continue;
+      }
+
+      if (
+        maxDishPricePaise !== undefined &&
+        (typeof s.price_paise !== 'number' || s.price_paise > maxDishPricePaise)
+      ) {
+        continue;
+      }
+
+      if (userAllergens.length > 0) {
+        if (!Array.isArray(s.allergens)) {
+          // Missing allergen metadata is never treated as verified safe.
+          continue;
+        }
+        const safety = evaluateDishSafety(
+          {
+            id: '',
+            name: '',
+            veg_type: s.veg_type,
+            jain_friendly: s.jain_friendly,
+            allergens: s.allergens,
+            is_available: true,
+          },
+          { diet: effectiveDiet ?? null, allergens: userAllergens },
+        );
+        if (!safety.allowed) continue;
+      }
+
+      eligibleRestaurants.add(s.restaurant_id);
     }
   }
 
   let mapped = candidates
-    .filter((row) => !effectiveDiet || dietMatchRestaurants.has(row.id))
+    .filter((row) => !requiresDishFilter || eligibleRestaurants.has(row.id))
     .map((row) =>
       toRestaurantDto(row, {
         userLat: userContext.latitude ?? null,
@@ -249,7 +298,7 @@ export async function getRestaurantMenu(
       message: `Restaurant ${restaurantId} not found`,
     });
   }
-  const effectiveDiet = query.diet ?? userContext.diet ?? undefined;
+  const effectiveDiet = resolveEffectiveDiet(userContext.diet, query.diet);
   const excludedAllergens = new Set<Allergen>([
     ...(userContext.allergens ?? []),
     ...(query.exclude_allergens ?? []),

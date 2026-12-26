@@ -2,7 +2,7 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Phase 4 — Commerce API, Deterministic Guardrails, Atomic Checkout & Order Lifecycle (Local Implementation Complete).** Restaurant/menu discovery, IST availability (overnight hours), Haversine ETA, diet/allergen guardrails, single-restaurant cart, order preview, high-value server-side challenge, atomic checkout/cancel RPC migration, restart-safe order lifecycle simulator, and minimal manual React commerce UI are implemented. Applying the new RPC migration (`20261225225731_atomic_checkout_and_order_rpc.sql`) to Supabase Cloud requires explicit review & approval. MCP Streamable HTTP transport (`/mcp`) and Genie AI agent remain planned for Phase 5.
+> **Current status:** **Phase 5 — Remote Streamable HTTP MCP Server, Authentication & Tool Integration (Local Implementation Complete).** Stateless Streamable HTTP MCP endpoint (`/mcp`) built with `@modelcontextprotocol/server@2.6.0` and `@modelcontextprotocol/node@2.1.3`, exposing all 8 Twiggy tools backed directly by the shared commerce services, bearer-token authentication (`public.mcp_tokens`), Host/Origin guards, prompt-injection data isolation, and high-value approval protection. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md) and [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md). Genie AI agent (Gemini) remains deferred to Phase 6.
 
 ## Technology Stack
 
@@ -157,6 +157,8 @@ Response: `{"token":"twg_mcp_..."}`
 - [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md) — Brevo Custom SMTP setup, branded templates, redirect URLs, and troubleshooting
 - [docs/COMMERCE_API.md](docs/COMMERCE_API.md) — Phase 4 commerce endpoints, guardrails, atomic checkout, ETA, and Phase 5 MCP tool mapping
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — Phase 4.1 latency analysis, timing instrumentation, optimistic cart queue, cache keys, and benchmark guide
+- [docs/MCP_SETUP.md](docs/MCP_SETUP.md) — Phase 5 remote Streamable HTTP MCP architecture, auth, hardening, Inspector guide, and requirements mapping
+- [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) — Exact MCP tool schemas, service mapping, high-value approval boundary, and error codes
 - [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during development
 
 ## Planned Deployment (Not Active in Phase 1)

@@ -52,6 +52,8 @@ const envSchema = z.object({
     .min(1)
     .max(168)
     .default(DEFAULT_EVAL_TOKEN_TTL_HOURS),
+  MCP_ALLOWED_ORIGINS: optionalString,
+  MCP_ALLOWED_HOSTS: optionalString,
 
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).default(120),

@@ -43,21 +43,28 @@ export function createApp({
   );
 
   const allowedOrigins = new Set([env.FRONTEND_URL]);
-  app.use(
-    cors({
-      origin: (origin, callback) => {
-        // Allow server-to-server, curl, and same-origin requests with no Origin header.
-        if (!origin || allowedOrigins.has(origin)) {
-          callback(null, true);
-          return;
-        }
-        callback(null, false);
-      },
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
-      credentials: true,
-    }),
-  );
+  const restCors = cors({
+    origin: (origin, callback) => {
+      // Allow server-to-server, curl, and same-origin requests with no Origin header.
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+    credentials: true,
+  });
+
+  // /mcp defines its own dedicated CORS, Host, and Origin validation policies.
+  app.use((req, res, next) => {
+    if (req.path === '/mcp' || req.path.startsWith('/mcp/')) {
+      next();
+      return;
+    }
+    restCors(req, res, next);
+  });
 
   app.use(
     createRateLimiter({

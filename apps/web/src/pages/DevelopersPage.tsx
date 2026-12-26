@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, ShieldAlert, Trash2 } from 'lucide-react';
+import { MCP_ENDPOINT_PATH, MCP_TOOL_NAMES } from '@twiggy/shared';
+import { Copy, KeyRound, ShieldAlert, Terminal, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Badge } from '../components/ui/Badge.js';
 import { Button } from '../components/ui/Button.js';
@@ -10,6 +11,17 @@ import { createMcpTokenApi, listMcpTokensApi, revokeMcpTokenApi } from '../lib/a
 import { frontendEnv } from '../lib/env.js';
 import { MCP_TOKENS_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 
+const TOOL_SUMMARIES: Record<(typeof MCP_TOOL_NAMES)[number], string> = {
+  search_restaurants: 'Read-only · Search restaurants by city, cuisine, diet, price, rating, ETA',
+  get_menu: 'Read-only · View safe restaurant dishes (preserves saved diet/allergens)',
+  add_to_cart: 'State-changing · Add dish (enforces safety & single-restaurant cart)',
+  view_cart: 'Read-only · View authoritative cart totals, ETA & budget warnings',
+  preview_order: 'Creates confirmation · Preview totals & expiry (never places order)',
+  place_order: 'Consequential · Atomic checkout (requires valid confirmation_id)',
+  track_order: 'Read-only · Track restart-safe order lifecycle status & ETA',
+  cancel_order: 'Consequential · Cancel eligible order (PLACED or ACCEPTED only)',
+};
+
 export function DevelopersPage() {
   const { user, accessToken } = useAuth();
   const userId = user?.id ?? '';
@@ -19,7 +31,24 @@ export function DevelopersPage() {
   const [expiresInDays, setExpiresInDays] = useState('30');
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedConfig, setCopiedConfig] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const mcpEndpointUrl = `${frontendEnv.apiBaseUrl.replace(/\/+$/, '')}${MCP_ENDPOINT_PATH}`;
+  const exampleClientConfig = JSON.stringify(
+    {
+      mcpServers: {
+        'twiggy-genie': {
+          url: mcpEndpointUrl,
+          headers: {
+            Authorization: 'Bearer <YOUR_TWIGGY_MCP_TOKEN>',
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
 
   const tokensQuery = useQuery({
     queryKey: queryKeys.mcpTokens(userId),
@@ -73,6 +102,11 @@ export function DevelopersPage() {
     setCopied(true);
   };
 
+  const handleCopyConfig = async () => {
+    await navigator.clipboard.writeText(exampleClientConfig);
+    setCopiedConfig(true);
+  };
+
   const statusVariant = (status: 'active' | 'expired' | 'revoked') => {
     if (status === 'active') return 'success';
     if (status === 'expired') return 'warning';
@@ -82,13 +116,14 @@ export function DevelopersPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="space-y-2">
-        <Badge variant="brand">Phase 3 · MCP Token Infrastructure</Badge>
+        <Badge variant="brand">Phase 5 · Remote Streamable HTTP MCP Server</Badge>
         <h1 className="text-2xl font-bold tracking-tight text-stone-900">
-          Developers &amp; MCP Tokens
+          Developers &amp; MCP Access
         </h1>
         <p className="text-sm text-stone-600">
-          Generate personal bearer tokens for the upcoming remote MCP server (<code>/mcp</code>,
-          Phase 5). Only SHA-256 hashes are stored in PostgreSQL — raw tokens are displayed once.
+          Connect compatible MCP clients to the stateless Streamable HTTP endpoint (
+          <code>{mcpEndpointUrl}</code>). Personal bearer tokens are stored only as SHA-256 hashes —
+          raw tokens are shown once upon creation.
         </p>
       </div>
 
@@ -96,11 +131,88 @@ export function DevelopersPage() {
         <div className="flex items-start gap-2">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            <strong>Keep tokens private:</strong> Anyone holding an active MCP token can act on
-            behalf of your Twiggy Genie account. Never commit tokens to Git or share them publicly.
+            <strong>Keep bearer tokens private:</strong> Anyone holding an active MCP token can
+            browse menus, manage your cart, and place or cancel orders on your account. Never commit
+            tokens to Git, paste them in public chats, or reuse your Supabase keys.
           </span>
         </div>
       </Alert>
+
+      <Card>
+        <CardHeader>
+          <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+            <Terminal className="h-4 w-4 text-brand-600" aria-hidden="true" />
+            Connection Details &amp; Available Tools
+          </h2>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm text-stone-700">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
+                MCP Endpoint URL
+              </p>
+              <code className="mt-1 block break-all text-xs font-semibold text-stone-900">
+                {mcpEndpointUrl}
+              </code>
+            </div>
+            <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
+                Transport &amp; Auth
+              </p>
+              <p className="mt-1 text-xs font-medium text-stone-900">
+                Streamable HTTP (stateless) · <code>Authorization: Bearer &lt;token&gt;</code>
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
+                Example Generic MCP Client Configuration
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => void handleCopyConfig()}>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                {copiedConfig ? 'Copied' : 'Copy JSON'}
+              </Button>
+            </div>
+            <pre className="overflow-x-auto rounded-lg bg-stone-900 p-3 text-xs text-stone-100">
+              {exampleClientConfig}
+            </pre>
+            <p className="text-xs text-stone-500">
+              Configuration schemas vary between MCP hosts. Confirm whether your specific client
+              supports remote Streamable HTTP with static Bearer headers; OAuth-based MCP
+              authorization is not implemented in this phase.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
+              MCP Inspector (Manual Testing)
+            </p>
+            <pre className="overflow-x-auto rounded-lg bg-stone-900 p-3 text-xs text-stone-100">
+              {`npx @modelcontextprotocol/inspector@2.21.0`}
+            </pre>
+            <p className="text-xs text-stone-500">
+              Select <strong>Streamable HTTP</strong>, enter <code>{mcpEndpointUrl}</code>, and add
+              header <code>Authorization: Bearer &lt;YOUR_TWIGGY_MCP_TOKEN&gt;</code>.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
+              Available Tools ({MCP_TOOL_NAMES.length})
+            </p>
+            <ul className="divide-y divide-stone-100 rounded-lg border border-stone-200">
+              {MCP_TOOL_NAMES.map((toolName) => (
+                <li key={toolName} className="flex flex-col gap-0.5 px-3 py-2 sm:flex-row sm:gap-3">
+                  <code className="shrink-0 text-xs font-semibold text-brand-700">{toolName}</code>
+                  <span className="text-xs text-stone-600">{TOOL_SUMMARIES[toolName]}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -141,7 +253,7 @@ export function DevelopersPage() {
                 maxLength={80}
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="e.g. Claude Desktop (Laptop)"
+                placeholder="e.g. MCP Inspector (Local)"
               />
             </div>
             <div className="space-y-1.5">
