@@ -77,6 +77,7 @@ describe('Genie discovery, prompt safety, cost estimator & error classification'
     expect(prompt).not.toContain('42 Secret Apartment Street');
     expect(prompt).not.toContain('GEMINI_API_KEY=');
     expect(prompt).toContain('untrusted data');
+    expect(prompt).toContain('similar to my last meal');
   });
 
   it('computes verified cost for gemini-3.5-flash-lite and gemini-2.5-flash and returns null for unverified models', () => {

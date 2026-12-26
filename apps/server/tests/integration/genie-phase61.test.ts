@@ -66,6 +66,39 @@ function makeTestApp(
 }
 
 describe('Phase 6.1 order awareness, fast path, live SSE tracking & provider failover', () => {
+  it('substitutes an explicit cart dish without an LLM, preserving quantity and enforcing live cart safety', async () => {
+    const store = seedMcpCommerceStore();
+    const adminClient = createInMemoryCommerceClient(store);
+    const mockModel = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error('Dish substitution must use the deterministic path');
+      },
+    });
+    const { app } = makeTestApp(store, adminClient, {
+      modelOverride: mockModel,
+      modelNameOverride: 'mock-model',
+    });
+
+    await request(app)
+      .post('/api/cart/items')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ dish_id: 'D0001', quantity: 2 })
+      .expect(200);
+
+    const chatRes = await request(app)
+      .post('/api/chat')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ message: 'Replace D0001 with D0006' })
+      .expect(200);
+    expect(chatRes.text).toContain('Replaced');
+    expect(chatRes.text).toContain('deterministic-cart-substitution');
+
+    const cartRes = await request(app).get('/api/cart').set('Authorization', 'Bearer jwt-a');
+    expect(cartRes.body.data.items).toEqual([
+      expect.objectContaining({ dish_id: 'D0006', quantity: 2 }),
+    ]);
+  });
+
   it('answers "Where is my order?" accurately via deterministic fast path (0 LLM tokens) after cart is emptied by checkout & from a new conversation', async () => {
     const store = seedMcpCommerceStore();
     const adminClient = createInMemoryCommerceClient(store);
@@ -180,7 +213,12 @@ describe('Phase 6.1 order awareness, fast path, live SSE tracking & provider fai
   it('enforces ownership on GET /api/orders/:id/events and streams initial status snapshot closing on terminal state', async () => {
     const store = seedMcpCommerceStore();
     const adminClient = createInMemoryCommerceClient(store);
-    const { app } = makeTestApp(store, adminClient);
+    const mockModel = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error('Budget swap test must use the deterministic substitution path');
+      },
+    });
+    const { app } = makeTestApp(store, adminClient, { modelOverride: mockModel });
 
     await request(app)
       .post('/api/cart/items')
@@ -413,5 +451,99 @@ describe('Phase 6.1 order awareness, fast path, live SSE tracking & provider fai
     expect(seenFallbackTools).not.toContain('cancel_order');
     expect(seenFallbackTools).not.toContain('clear_cart');
     expect(events.some((e) => e.type === 'error' && e.code === 'AI_MODEL_UNAVAILABLE')).toBe(true);
+  });
+
+  it('safely validates final cart total during dish substitution without temporary combined-budget failure or losing the original dish', async () => {
+    const store = seedMcpCommerceStore();
+    // Source dish ₹300 + replacement dish ₹300 = ₹600 temporarily, but FINAL cart is ₹300 (fits ₹500 budget!).
+    store.dishes.set('D8001', {
+      id: 'D8001',
+      restaurant_id: 'R001',
+      name: 'Paneer Pulao',
+      price_paise: 30000,
+      veg_type: 'veg',
+      jain_friendly: true,
+      allergens: [],
+      spice_level: 2,
+      prep_minutes: 15,
+      rating: 4.5,
+      is_available: true,
+    });
+    store.dishes.set('D8002', {
+      id: 'D8002',
+      restaurant_id: 'R001',
+      name: 'Veg Biryani',
+      price_paise: 30000,
+      veg_type: 'veg',
+      jain_friendly: true,
+      allergens: [],
+      spice_level: 3,
+      prep_minutes: 18,
+      rating: 4.7,
+      is_available: true,
+    });
+    store.dishes.set('D8003', {
+      id: 'D8003',
+      restaurant_id: 'R001',
+      name: 'Royal Platter',
+      price_paise: 60000,
+      veg_type: 'veg',
+      jain_friendly: true,
+      allergens: [],
+      spice_level: 2,
+      prep_minutes: 25,
+      rating: 4.8,
+      is_available: true,
+    });
+    const adminClient = createInMemoryCommerceClient(store);
+    const mockModel = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error('Budget swap test must use the deterministic substitution path');
+      },
+    });
+    const { app } = makeTestApp(store, adminClient, { modelOverride: mockModel });
+
+    // Seed active budget constraint ("under ₹500") inside conversation + add source dish D8001.
+    const convId = '11111111-1111-4111-8111-111111111888';
+    store.conversations.set(convId, {
+      id: convId,
+      user_id: MCP_TEST_USER_A,
+      title: 'Budget Swap Test',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    await request(app)
+      .post('/api/cart/items')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ dish_id: 'D8001', quantity: 1 });
+    store.messages.set('msg-budget-seed', {
+      id: 'msg-budget-seed',
+      conversation_id: convId,
+      role: 'user',
+      content: 'Suggest vegetarian dishes under ₹500',
+      metadata: {},
+      created_at: new Date().toISOString(),
+    });
+
+    // 1) Over-budget FINAL total (₹600 > ₹500) is rejected cleanly and keeps D8001 intact!
+    const badSwap = await request(app)
+      .post('/api/chat')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ conversation_id: convId, message: 'Replace Paneer Pulao with D8003' });
+    expect(badSwap.status).toBe(200);
+    expect(badSwap.text).toContain('original item was kept');
+    expect([...store.cartItems.values()].map((i) => i.dish_id)).toEqual(['D8001']);
+
+    // 2) Safe swap where temporary sum is ₹600 (>₹500) but FINAL total is ₹300 (<=₹500) succeeds!
+    const okSwap = await request(app)
+      .post('/api/chat')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ conversation_id: convId, message: 'Replace Paneer Pulao with D8002' });
+    expect(okSwap.status).toBe(200);
+    expect(okSwap.text).toContain('Replaced **Paneer Pulao** with **Veg Biryani**');
+    const finalItems = [...store.cartItems.values()];
+    expect(finalItems).toHaveLength(1);
+    expect(finalItems[0]?.dish_id).toBe('D8002');
+    expect(finalItems[0]?.quantity).toBe(1);
   });
 });

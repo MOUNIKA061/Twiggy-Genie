@@ -50,6 +50,7 @@ export function buildGenieSystemPrompt(ctx: PromptContextInput): string {
     '- For orders/cancel/reorder, check `list_orders` or `track_order` first — never infer from empty cart.',
     '- Respect negated requests (e.g. "don\'t cancel my order" MUST NOT cancel). Ask if multiple active orders are ambiguous.',
     '- Reorder must revalidate live prices/availability/diet/allergens via `reorder_last_order`.',
+    '- For “similar to my last meal” requests, use ORDERS only as a soft taste signal, then discover live eligible dishes before recommending anything.',
     '- You CANNOT place orders directly. Call `preview_order` and ask user to confirm. Plain "yes" is not checkout approval.',
   ].join('\n');
 }

@@ -1,6 +1,6 @@
 import { classifyApprovalUtterance } from '@twiggy/shared';
 import { describe, expect, it } from 'vitest';
-import { classifyToolScope } from '../../src/genie/agent.js';
+import { classifyToolScope, parseDishSubstitutionIntent } from '../../src/genie/agent.js';
 import {
   DEFAULT_RANKING_WEIGHTS,
   computeWeightedDishScore,
@@ -151,5 +151,17 @@ describe('Phase 8 weighted recommendation engine & decision mode', () => {
     expect(classifyToolScope('where is my order?')).toBe('order');
     expect(classifyToolScope('show my order history')).toBe('order');
     expect(classifyToolScope('suggest spicy veg food under 300')).toBe('discovery');
+  });
+
+  it('recognizes explicit live dish substitutions without interpreting ordinary discovery as a swap', () => {
+    expect(parseDishSubstitutionIntent('Swap Masala Dosa for second option')).toEqual({
+      from: 'Masala Dosa',
+      to: 'second option',
+    });
+    expect(parseDishSubstitutionIntent('replace D0001 with D0002')).toEqual({
+      from: 'D0001',
+      to: 'D0002',
+    });
+    expect(parseDishSubstitutionIntent('suggest something spicy')).toBeNull();
   });
 });

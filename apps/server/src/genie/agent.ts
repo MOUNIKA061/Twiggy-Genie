@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  integerRupeesToPaise,
   MAX_ITEM_QUANTITY,
+  paiseToRupees,
+  type CartItemDto,
+  type GenieRecommendationItem,
   type GenieStreamEvent,
   type GenieTurnMetrics,
   type OrderDto,
@@ -10,8 +14,16 @@ import {
 import { stepCountIs, streamText, type LanguageModel } from 'ai';
 import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
+import { assertDishSafe } from '../guardrails/dietAllergen.js';
+import { evaluateRestaurantAvailability } from '../guardrails/openingHours.js';
+import { findDishById, findRestaurantById } from '../repositories/catalog.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
-import { getCart, removeCartItem, updateCartItemQty } from '../services/cart.service.js';
+import {
+  addCartItem,
+  getCart,
+  removeCartItem,
+  updateCartItemQty,
+} from '../services/cart.service.js';
 import {
   appendConversationMessage,
   getOrCreateConversation,
@@ -72,6 +84,63 @@ export interface QuantityEditIntent {
   mode: 'set' | 'increment' | 'decrement';
   value: number;
   explicitDishId?: string;
+}
+
+export interface DishSubstitutionIntent {
+  from: string;
+  to: string;
+}
+
+/**
+ * Recognises an explicit, reversible cart substitution. Resolution happens only
+ * against the current cart and the latest persisted recommendation cards.
+ */
+export function parseDishSubstitutionIntent(message: string): DishSubstitutionIntent | null {
+  const match = /^(?:please\s+)?(?:replace|swap)\s+(.+?)\s+(?:with|for)\s+(.+?)[.!?]*$/i.exec(
+    message.trim(),
+  );
+  if (!match?.[1] || !match[2]) return null;
+  return { from: match[1].trim(), to: match[2].trim() };
+}
+
+function resolveCartReference(
+  reference: string,
+  items: ReadonlyArray<CartItemDto>,
+): CartItemDto | null {
+  const normalized = reference.trim().toLowerCase();
+  if (['it', 'that', 'this', 'that one', 'this one'].includes(normalized)) {
+    return items.length === 1 ? (items[0] ?? null) : null;
+  }
+  const dishId = /\bD\d{4,}\b/i.exec(reference)?.[0]?.toUpperCase();
+  if (dishId) return items.find((item) => item.dish_id === dishId) ?? null;
+  return (
+    items.find((item) => item.name.trim().toLowerCase() === normalized) ??
+    items.find((item) => item.name.toLowerCase().includes(normalized)) ??
+    null
+  );
+}
+
+function resolveReplacementReference(
+  reference: string,
+  recommendations: ReadonlyArray<GenieRecommendationItem>,
+): string | null {
+  const normalized = reference.trim().toLowerCase();
+  const numbered =
+    /^(?:the\s+)?(first|second|third|1st|2nd|3rd)\s+(?:option|one|recommendation)$/i.exec(
+      normalized,
+    )?.[1];
+  const rank = numbered
+    ? { first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3 }[numbered]
+    : undefined;
+  if (rank) return recommendations.find((item) => item.rank === rank)?.dish_id ?? null;
+
+  const dishId = /\bD\d{4,}\b/i.exec(reference)?.[0]?.toUpperCase();
+  if (dishId) return dishId;
+  return (
+    recommendations.find((item) => item.dish_name.trim().toLowerCase() === normalized)?.dish_id ??
+    recommendations.find((item) => item.dish_name.toLowerCase().includes(normalized))?.dish_id ??
+    null
+  );
 }
 
 /**
@@ -425,6 +494,208 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       fallback_used: false,
       model: 'deterministic-quantity-updater',
       pricing_note: 'Deterministic quantity update fast path (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Deterministic multi-turn substitution:
+  // 1) Pre-validate replacement dish safety, availability, qty limits, and INTENDED FINAL
+  //    cart total (never penalising the temporary source+replacement combined sum).
+  // 2) Add replacement first (never risk losing the original item if add fails).
+  // 3) Remove original; if removal fails, run compensating rollback so zero duplicates remain.
+  const substitution = parseDishSubstitutionIntent(userMessage);
+  if (substitution) {
+    emit({ type: 'progress', message: 'Checking the dish swap…' });
+    const callId = randomUUID();
+    const t0 = performance.now();
+    const [, cartBefore, detail, profile] = await Promise.all([
+      appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'user', content: userMessage, metadata: userMeta },
+        nowFn(),
+      ),
+      getCart(adminClient, userId, nowFn()),
+      getOwnedConversation(adminClient, userId, conversation.id),
+      findProfileByUserId(adminClient, userId),
+    ]);
+    const source = resolveCartReference(substitution.from, cartBefore.items);
+    const activeConstraints = extractActiveConstraints(detail.messages, userMessage);
+    const replacementId = resolveReplacementReference(
+      substitution.to,
+      extractLastRecommendations(detail.messages),
+    );
+    let replyText: string;
+    let toolOk = false;
+
+    if (!source) {
+      replyText =
+        cartBefore.items.length > 1
+          ? 'I found more than one item in your cart. Please name the dish you want to replace.'
+          : 'I could not find that dish in your cart.';
+    } else if (!replacementId) {
+      replyText =
+        'I could not identify the replacement dish. Choose a recent recommendation by name or say “second option”.';
+    } else if (replacementId === source.dish_id) {
+      replyText = `**${source.name}** is already in your cart.`;
+    } else {
+      emit({
+        type: 'tool_start',
+        callId,
+        toolName: 'substitute_cart_item',
+        label: 'Swapping cart item',
+        args: {
+          remove_dish_id: source.dish_id,
+          add_dish_id: replacementId,
+          quantity: source.quantity,
+        },
+      });
+      let addedReplacement = false;
+      const existingReplacement = cartBefore.items.find((i) => i.dish_id === replacementId);
+      const priorReplacementQty = existingReplacement?.quantity ?? 0;
+
+      try {
+        // Pre-validate replacement dish & restaurant BEFORE mutating cart state.
+        const replacementDish = await findDishById(adminClient, replacementId);
+        if (!replacementDish) {
+          throw new Error(`Replacement dish ${replacementId} was not found.`);
+        }
+        const replacementRest = await findRestaurantById(
+          adminClient,
+          replacementDish.restaurant_id,
+        );
+        if (!replacementRest) {
+          throw new Error('Replacement restaurant was not found.');
+        }
+        const availability = evaluateRestaurantAvailability(replacementRest, nowFn());
+        if (!availability.currentlyOpen) {
+          throw new Error(`${replacementRest.name} is currently closed: ${availability.reason}`);
+        }
+        assertDishSafe(replacementDish, {
+          diet: profile?.diet ?? null,
+          allergens: profile?.allergens ?? [],
+        });
+
+        // Respect single-restaurant mode without altering existing cart when disabled.
+        if (
+          !env.MULTI_RESTAURANT_CART &&
+          cartBefore.restaurant &&
+          cartBefore.restaurant.id !== replacementDish.restaurant_id
+        ) {
+          throw new Error(
+            'Your cart currently contains items from another restaurant. Enable multi-restaurant ordering or replace the cart explicitly.',
+          );
+        }
+
+        const intendedReplacementQty = priorReplacementQty + source.quantity;
+        if (intendedReplacementQty > MAX_ITEM_QUANTITY) {
+          throw new Error(`Replacement quantity would exceed the maximum of ${MAX_ITEM_QUANTITY}.`);
+        }
+
+        // Validate INTENDED FINAL cart total against explicit active budget constraint.
+        const finalTotalPaise =
+          cartBefore.subtotal_paise -
+          source.line_total_paise +
+          replacementDish.price_paise * source.quantity +
+          cartBefore.delivery_fee_paise -
+          cartBefore.discount_paise;
+        if (activeConstraints.maxBudgetInr !== undefined) {
+          const maxBudgetPaise = integerRupeesToPaise(activeConstraints.maxBudgetInr);
+          if (finalTotalPaise > maxBudgetPaise) {
+            throw new Error(
+              `Swapping to ${replacementDish.name} would bring your final cart total to ₹${paiseToRupees(finalTotalPaise)}, which exceeds your ₹${activeConstraints.maxBudgetInr} budget. Your original item remains unchanged.`,
+            );
+          }
+        }
+
+        // Step 1: Add replacement first (never remove original before replacement is safely added).
+        await addCartItem(
+          adminClient,
+          userId,
+          { dish_id: replacementId, quantity: source.quantity },
+          nowFn(),
+          { multiRestaurantEnabled: env.MULTI_RESTAURANT_CART },
+        );
+        addedReplacement = true;
+
+        // Step 2: Remove original dish.
+        const updatedCart = await removeCartItem(adminClient, userId, source.dish_id, nowFn());
+        emit({ type: 'cart_updated', cart: updatedCart });
+        toolOk = true;
+        const replacement = updatedCart.items.find((item) => item.dish_id === replacementId);
+        replyText = `Replaced **${source.name}** with **${replacement?.name ?? replacementDish.name}**. Your cart total is **₹${updatedCart.total_inr}**.`;
+        emit({
+          type: 'tool_result',
+          callId,
+          toolName: 'substitute_cart_item',
+          label: 'Swapping cart item',
+          ok: true,
+          durationMs: Math.round((performance.now() - t0) * 100) / 100,
+          summary: `Cart updated (${updatedCart.item_count} item(s), ₹${updatedCart.total_inr}).`,
+        });
+      } catch (err) {
+        // Compensating rollback if add succeeded but remove failed so no duplicates persist.
+        if (addedReplacement) {
+          try {
+            if (priorReplacementQty > 0) {
+              await updateCartItemQty(
+                adminClient,
+                userId,
+                replacementId,
+                { quantity: priorReplacementQty },
+                nowFn(),
+              );
+            } else {
+              await removeCartItem(adminClient, userId, replacementId, nowFn());
+            }
+            const restored = await getCart(adminClient, userId, nowFn());
+            emit({ type: 'cart_updated', cart: restored });
+          } catch {
+            logger.warn(
+              { userId, replacementId, sourceDishId: source.dish_id },
+              'Compensating rollback failed during dish substitution',
+            );
+          }
+        }
+        const message = err instanceof Error ? err.message : 'Could not complete this dish swap.';
+        replyText = `I could not complete the swap, so your original item was kept in your cart. ${message}`;
+        emit({
+          type: 'tool_result',
+          callId,
+          toolName: 'substitute_cart_item',
+          label: 'Swapping cart item',
+          ok: false,
+          durationMs: Math.round((performance.now() - t0) * 100) / 100,
+          summary: message,
+        });
+      }
+    }
+
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: toolOk ? Math.round((performance.now() - t0) * 100) / 100 : 0,
+      tool_call_count: toolOk ? 2 : 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-cart-substitution',
+      pricing_note: 'Deterministic add-then-remove cart substitution (zero LLM tokens used).',
     };
     const saved = await appendConversationMessage(
       adminClient,

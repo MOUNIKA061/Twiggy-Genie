@@ -391,4 +391,30 @@ describe('Phase 8.1 multi-restaurant cart, grouped checkout, atomic rollback & i
     expect(totalAfter).toHaveLength(4);
     expect(new Set(totalAfter.map((o) => o.checkout_group_id)).size).toBe(2);
   });
+
+  it('places a 1-restaurant order cleanly when MULTI_RESTAURANT_CART=true (carts.restaurant_id is null)', async () => {
+    const store = seedMcpCommerceStore();
+    const app = makeMultiApp(store, true);
+
+    const add = await request(app)
+      .post('/api/cart/items')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ dish_id: 'D0001', quantity: 1 });
+    expect(add.status).toBe(200);
+    expect(add.body.data.is_multi_restaurant).toBe(false);
+
+    const prev = await request(app)
+      .post('/api/orders/preview')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({});
+    expect(prev.status).toBe(200);
+
+    const placed = await request(app)
+      .post('/api/orders')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ confirmation_id: prev.body.data.confirmation_id });
+    expect(placed.status).toBe(201);
+    expect(placed.body.data.status).toBe('PLACED');
+    expect(placed.body.data.checkout_group_id).toBeTruthy();
+  });
 });
