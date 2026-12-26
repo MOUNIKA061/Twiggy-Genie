@@ -1,48 +1,85 @@
-import { useQuery } from '@tanstack/react-query';
-import { LogOut, Menu, UtensilsCrossed, X } from 'lucide-react';
-import { useState } from 'react';
+import {
+  ChevronDown,
+  CircleUserRound,
+  Code2,
+  LogOut,
+  Menu,
+  ShoppingBag,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
+import { CartPanel } from '../components/cart/CartPanel.js';
 import { Badge } from '../components/ui/Badge.js';
-import { Button } from '../components/ui/Button.js';
 import { useAuth } from '../context/AuthContext.js';
-import { fetchHealth } from '../lib/api.js';
+import { useCart } from '../hooks/useCart.js';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', end: true },
   { to: '/restaurants', label: 'Restaurants' },
   { to: '/genie', label: 'Genie' },
   { to: '/orders', label: 'Orders' },
-  { to: '/profile', label: 'Profile' },
-  { to: '/developers', label: 'Developers' },
 ] as const;
 
 export function AppLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { status: authStatus, user, signOut } = useAuth();
+  const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const { status, user, profile, signOut } = useAuth();
+  const cartState = useCart();
+  const cartItemCount = cartState.cart?.item_count ?? 0;
+  const firstName =
+    profile?.display_name?.trim().split(/\s+/)[0] ?? user?.email?.split('@')[0] ?? 'Account';
 
-  const healthQuery = useQuery({
-    queryKey: ['system', 'health'],
-    queryFn: () => fetchHealth(),
-    retry: 1,
-    refetchInterval: 30_000,
-  });
+  useEffect(() => {
+    if (!cartDrawerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCartDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cartDrawerOpen]);
 
-  const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+  const navClass = ({ isActive }: { isActive: boolean }) =>
+    `rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
       isActive
-        ? 'bg-brand-50 text-brand-700'
+        ? 'bg-brand-50 text-brand-800'
         : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
     }`;
 
+  const cartButton = (
+    <button
+      type="button"
+      onClick={() => setCartDrawerOpen(true)}
+      aria-label={`Open cart (${cartItemCount} item${cartItemCount === 1 ? '' : 's'})`}
+      className="relative inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-white px-3 text-sm font-semibold text-stone-800 transition hover:border-brand-200 hover:bg-brand-50 focus:outline-none"
+    >
+      <ShoppingBag className="h-4 w-4 text-brand-700" aria-hidden="true" />
+      <span className="hidden sm:inline">Cart</span>
+      {cartItemCount > 0 ? (
+        <Badge variant="brand" className="min-w-5 justify-center px-1.5">
+          {cartItemCount}
+        </Badge>
+      ) : null}
+    </button>
+  );
+
   return (
-    <div className="flex min-h-screen flex-col bg-stone-50 text-stone-900">
-      <header className="sticky top-0 z-20 border-b border-stone-200 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link to="/" className="flex items-center gap-2.5 font-semibold text-stone-900">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-white">
+    <div className="flex min-h-screen flex-col bg-surface text-stone-900">
+      <header className="sticky top-0 z-30 border-b border-stone-200/90 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          <Link
+            to="/"
+            className="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight text-stone-900"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-600 text-white shadow-sm">
               <UtensilsCrossed className="h-5 w-5" aria-hidden="true" />
             </span>
-            <span className="tracking-tight">Twiggy Genie</span>
+            <span>
+              Twiggy <span className="text-brand-700">Genie</span>
+            </span>
           </Link>
 
           <nav className="hidden items-center gap-1 md:flex" aria-label="Primary navigation">
@@ -51,113 +88,146 @@ export function AppLayout() {
                 key={item.to}
                 to={item.to}
                 end={'end' in item ? item.end : false}
-                className={navLinkClass}
+                className={navClass}
               >
                 {item.label}
               </NavLink>
             ))}
           </nav>
 
-          <div className="hidden items-center gap-3 md:flex">
-            {healthQuery.isPending ? (
-              <Badge variant="neutral">API checking…</Badge>
-            ) : healthQuery.isSuccess ? (
-              <Badge variant="success">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
-                API online
-              </Badge>
-            ) : (
-              <Badge variant="danger">
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-600" aria-hidden="true" />
-                API offline
-              </Badge>
-            )}
-            {authStatus === 'authenticated' ? (
-              <div className="flex items-center gap-2">
-                <span className="inline-block max-w-40 truncate text-xs text-stone-600">
-                  {user?.email ?? 'Signed in'}
-                </span>
-                <Button variant="secondary" size="sm" onClick={() => void signOut()}>
-                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                  Sign out
-                </Button>
+          <div className="hidden items-center gap-2 md:flex">
+            {cartButton}
+            {status === 'authenticated' ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAccountOpen((open) => !open)}
+                  aria-expanded={accountOpen}
+                  aria-label="Open account menu"
+                  className="inline-flex h-10 items-center gap-2 rounded-xl px-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+                >
+                  <span className="grid h-8 w-8 place-items-center rounded-full bg-stone-900 text-xs font-semibold text-white">
+                    {firstName.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="max-w-24 truncate">{firstName}</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
+                </button>
+                {accountOpen ? (
+                  <div className="absolute right-0 top-12 z-50 w-52 rounded-xl border border-stone-200 bg-white p-1.5 shadow-xl">
+                    <Link
+                      to="/profile"
+                      onClick={() => setAccountOpen(false)}
+                      className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-stone-700 hover:bg-stone-100"
+                    >
+                      <CircleUserRound className="h-4 w-4" />
+                      Profile & preferences
+                    </Link>
+                    <Link
+                      to="/developers"
+                      onClick={() => setAccountOpen(false)}
+                      className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-stone-700 hover:bg-stone-100"
+                    >
+                      <Code2 className="h-4 w-4" />
+                      Developer console
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void signOut()}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-700 hover:bg-rose-50"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Sign out
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <>
                 <Link
                   to="/login"
-                  className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 hover:bg-stone-100"
+                  className="rounded-xl px-3 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
                 >
                   Sign in
                 </Link>
                 <Link
                   to="/signup"
-                  className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
+                  className="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
                 >
-                  Sign up
+                  Create account
                 </Link>
-              </div>
+              </>
             )}
           </div>
 
-          <button
-            type="button"
-            className="inline-flex items-center justify-center rounded-lg p-2 text-stone-700 hover:bg-stone-100 md:hidden"
-            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            aria-expanded={mobileMenuOpen}
-            onClick={() => setMobileMenuOpen((open) => !open)}
-          >
-            {mobileMenuOpen ? (
-              <X className="h-5 w-5" aria-hidden="true" />
-            ) : (
-              <Menu className="h-5 w-5" aria-hidden="true" />
-            )}
-          </button>
+          <div className="flex items-center gap-1.5 md:hidden">
+            {cartButton}
+            <button
+              type="button"
+              className="grid h-10 w-10 place-items-center rounded-xl text-stone-700 hover:bg-stone-100"
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((open) => !open)}
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
         </div>
-
         {mobileMenuOpen ? (
           <nav
             className="border-t border-stone-200 bg-white px-4 py-3 md:hidden"
             aria-label="Mobile navigation"
           >
-            <div className="flex flex-col gap-1">
+            <div className="mx-auto flex max-w-7xl flex-col gap-1">
               {NAV_ITEMS.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   end={'end' in item ? item.end : false}
-                  className={navLinkClass}
+                  className={navClass}
                   onClick={() => setMobileMenuOpen(false)}
                 >
                   {item.label}
                 </NavLink>
               ))}
-              {authStatus === 'authenticated' ? (
-                <button
-                  type="button"
-                  className="rounded-lg px-3 py-1.5 text-left text-sm font-medium text-rose-700 hover:bg-rose-50"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    void signOut();
-                  }}
-                >
-                  Sign out
-                </button>
+              {status === 'authenticated' ? (
+                <>
+                  <NavLink
+                    to="/profile"
+                    className={navClass}
+                    onClick={() => setMobileMenuOpen(false)}
+                  >
+                    Profile & preferences
+                  </NavLink>
+                  <NavLink
+                    to="/developers"
+                    className={navClass}
+                    onClick={() => setMobileMenuOpen(false)}
+                  >
+                    Developer console
+                  </NavLink>
+                  <button
+                    type="button"
+                    className="rounded-lg px-3 py-2 text-left text-sm font-medium text-rose-700 hover:bg-rose-50"
+                    onClick={() => void signOut()}
+                  >
+                    Sign out
+                  </button>
+                </>
               ) : (
                 <>
                   <NavLink
                     to="/login"
-                    className={navLinkClass}
+                    className={navClass}
                     onClick={() => setMobileMenuOpen(false)}
                   >
                     Sign in
                   </NavLink>
                   <NavLink
                     to="/signup"
-                    className={navLinkClass}
+                    className={navClass}
                     onClick={() => setMobileMenuOpen(false)}
                   >
-                    Sign up
+                    Create account
                   </NavLink>
                 </>
               )}
@@ -166,14 +236,55 @@ export function AppLayout() {
         ) : null}
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
         <Outlet />
       </main>
 
+      {cartDrawerOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Shopping cart"
+        >
+          <button
+            type="button"
+            className="fixed inset-0 bg-stone-950/35"
+            aria-label="Close cart"
+            onClick={() => setCartDrawerOpen(false)}
+          />
+          <aside className="relative flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+              <div>
+                <h2 className="font-semibold text-stone-900">Your cart</h2>
+                <p className="text-xs text-stone-500">Review items from every restaurant</p>
+              </div>
+              <button
+                type="button"
+                className="grid h-9 w-9 place-items-center rounded-lg text-stone-500 hover:bg-stone-100"
+                aria-label="Close cart"
+                onClick={() => setCartDrawerOpen(false)}
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-4">
+              <CartPanel
+                cartState={cartState}
+                embedded
+                onOrderPlaced={() => setCartDrawerOpen(false)}
+              />
+            </div>
+          </aside>
+        </div>
+      ) : null}
+
       <footer className="border-t border-stone-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-5 text-xs text-stone-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Twiggy Genie · Phase 3 Auth &amp; MCP Token Infrastructure</span>
-          <span>Commerce, MCP server transport, and Genie AI agent are planned for Phase 4+.</span>
+        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-5 text-xs text-stone-500 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+          <span>© Twiggy Genie · Food discovery with an intelligent helping hand</span>
+          <Link to="/developers" className="font-medium text-stone-600 hover:text-brand-700">
+            Developer console
+          </Link>
         </div>
       </footer>
     </div>

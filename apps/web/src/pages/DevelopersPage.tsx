@@ -14,7 +14,8 @@ import { MCP_TOKENS_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 const TOOL_SUMMARIES: Record<(typeof MCP_TOOL_NAMES)[number], string> = {
   search_restaurants: 'Read-only · Search restaurants by city, cuisine, diet, price, rating, ETA',
   get_menu: 'Read-only · View safe restaurant dishes (preserves saved diet/allergens)',
-  add_to_cart: 'State-changing · Add dish (enforces safety & single-restaurant cart)',
+  add_to_cart:
+    'State-changing · Add a dish while enforcing dietary, allergen and availability checks',
   view_cart: 'Read-only · View authoritative cart totals, ETA & budget warnings',
   preview_order: 'Creates confirmation · Preview totals & expiry (never places order)',
   place_order: 'Consequential · Atomic checkout (requires valid confirmation_id)',
@@ -116,7 +117,7 @@ export function DevelopersPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="space-y-2">
-        <Badge variant="brand">Phase 5 · Remote Streamable HTTP MCP Server</Badge>
+        <Badge variant="brand">Remote Streamable HTTP MCP Server</Badge>
         <h1 className="text-2xl font-bold tracking-tight text-stone-900">
           Developers &amp; MCP Access
         </h1>
@@ -181,7 +182,7 @@ export function DevelopersPage() {
             <p className="text-xs text-stone-500">
               Configuration schemas vary between MCP hosts. Confirm whether your specific client
               supports remote Streamable HTTP with static Bearer headers; OAuth-based MCP
-              authorization is not implemented in this phase.
+              authorization is not implemented for this endpoint.
             </p>
           </div>
 

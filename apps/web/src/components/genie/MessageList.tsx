@@ -1,10 +1,11 @@
 import type { ApprovalAction, GenieApprovalPreview, GenieRecommendationItem } from '@twiggy/shared';
-import { Loader2, Package, Sparkles } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { Link } from 'react-router-dom';
 import type { GenieChatItem } from '../../hooks/useGenieChat.js';
 import { Badge } from '../ui/Badge.js';
 import { ApprovalCard } from './ApprovalCard.js';
+import { LiveOrderCard } from './LiveOrderCard.js';
 import { RecommendationList } from './RecommendationList.js';
 import { ToolCallTrace } from './ToolCallTrace.js';
 
@@ -149,37 +150,9 @@ export function MessageList({
             ) : null}
 
             {msg.role === 'assistant' && msg.orders && msg.orders.length > 0 ? (
-              <div className="mt-3 space-y-2">
+              <div className="mt-2 space-y-2">
                 {msg.orders.map((ord) => (
-                  <Link
-                    key={ord.id}
-                    to={`/orders/${ord.id}`}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs transition hover:border-brand-300 hover:bg-brand-50/40"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Package className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-stone-900">
-                          {ord.restaurant_name ?? ord.restaurant_id}
-                        </p>
-                        <p className="truncate text-stone-500">
-                          ₹{ord.total_inr} · #{ord.id.slice(0, 8)} · Est. ~
-                          {ord.estimated_delivery_minutes}m
-                        </p>
-                      </div>
-                    </div>
-                    <Badge
-                      variant={
-                        ord.status === 'DELIVERED'
-                          ? 'success'
-                          : ord.status === 'CANCELLED'
-                            ? 'danger'
-                            : 'brand'
-                      }
-                    >
-                      {ord.status}
-                    </Badge>
-                  </Link>
+                  <LiveOrderCard key={`live-${ord.id}`} order={ord} />
                 ))}
               </div>
             ) : null}

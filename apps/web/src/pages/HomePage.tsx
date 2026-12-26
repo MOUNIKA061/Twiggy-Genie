@@ -1,272 +1,259 @@
 import { useQuery } from '@tanstack/react-query';
-import { MCP_TOOL_NAMES, SUPPORTED_CITIES } from '@twiggy/shared';
 import {
-  CheckCircle2,
-  Clock,
-  RefreshCw,
-  ServerCrash,
-  ShieldCheck,
-  Terminal,
-  XCircle,
+  ArrowRight,
+  Leaf,
+  MapPin,
+  MessageCircleHeart,
+  Mic2,
+  Search,
+  ShoppingBasket,
+  Sparkles,
+  WalletCards,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { Badge } from '../components/ui/Badge.js';
-import { Button } from '../components/ui/Button.js';
-import { Card, CardContent, CardHeader } from '../components/ui/Card.js';
-import { fetchHealth, fetchReadiness, fetchStatus } from '../lib/api.js';
-import { frontendEnv } from '../lib/env.js';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { RestaurantCard } from '../components/catalog/RestaurantCard.js';
+import { Alert, Input } from '../components/ui/Field.js';
+import { CUISINES } from '@twiggy/shared';
+import { useAuth } from '../context/AuthContext.js';
+import { cuisineImage } from '../lib/catalogVisuals.js';
+import { fetchRestaurants } from '../lib/commerceApi.js';
+import { CATALOG_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 
-function statusBadgeVariant(status: 'ready' | 'not_configured' | 'unavailable' | 'degraded') {
-  if (status === 'ready') return 'success';
-  if (status === 'not_configured') return 'warning';
-  return 'danger';
+function timeSuggestion() {
+  const hour = new Date().getHours();
+  if (hour < 11) return 'Start easy with a comforting breakfast.';
+  if (hour < 16) return 'Lunch ideas, ready when you are.';
+  return 'Dinner is calling. Let’s find something great.';
 }
 
 export function HomePage() {
-  const healthQuery = useQuery({
-    queryKey: ['system', 'health'],
-    queryFn: () => fetchHealth(),
-    retry: 1,
+  const navigate = useNavigate();
+  const { user, accessToken, profile } = useAuth();
+  const [prompt, setPrompt] = useState('');
+  const city = profile?.city;
+  const restaurantQuery = useQuery({
+    queryKey: queryKeys.restaurants(
+      { city: city ?? undefined, open_now: 'true', limit: '6', sort: 'rating_desc' },
+      user?.id ?? null,
+    ),
+    queryFn: () =>
+      fetchRestaurants(
+        { city: city ?? undefined, open_now: 'true', limit: '6', sort: 'rating_desc' },
+        accessToken,
+      ),
+    staleTime: CATALOG_STALE_TIME_MS,
   });
+  const restaurants = useMemo(
+    () => restaurantQuery.data?.restaurants ?? [],
+    [restaurantQuery.data],
+  );
+  const greeting = profile?.display_name?.trim()
+    ? `Hi ${profile.display_name.trim().split(/\s+/)[0]},`
+    : 'Good food starts here.';
 
-  const readinessQuery = useQuery({
-    queryKey: ['system', 'ready'],
-    queryFn: () => fetchReadiness(),
-    retry: 0,
-  });
-
-  const statusQuery = useQuery({
-    queryKey: ['system', 'status'],
-    queryFn: () => fetchStatus(),
-    retry: 1,
-  });
-
-  const refreshAll = () => {
-    void healthQuery.refetch();
-    void readinessQuery.refetch();
-    void statusQuery.refetch();
+  const submitPrompt = () => {
+    const value = prompt.trim();
+    navigate(value ? `/genie?prompt=${encodeURIComponent(value)}` : '/genie');
   };
 
-  const isRefreshing =
-    healthQuery.isFetching || readinessQuery.isFetching || statusQuery.isFetching;
-
   return (
-    <div className="space-y-8">
-      <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs sm:p-8">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="max-w-2xl space-y-3">
-            <Badge variant="brand">Phase 1 · Foundation Shell</Badge>
-            <h1 className="text-3xl font-bold tracking-tight text-stone-900 sm:text-4xl">
-              Safety-first AI food ordering for six Indian cities
-            </h1>
-            <p className="text-base leading-relaxed text-stone-600">
-              Twiggy Genie combines a deterministic commerce API, a remote MCP server, and a
-              conversational assistant. This phase delivers the working monorepo shell, live backend
-              diagnostics, and documented dataset &amp; security contracts.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <Link
-              to="/developers"
-              className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
-            >
-              <Terminal className="h-4 w-4" aria-hidden="true" />
-              MCP Contract
-            </Link>
-            <Button variant="secondary" onClick={refreshAll} disabled={isRefreshing}>
-              <RefreshCw
-                className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
+    <div className="space-y-12 pb-4 sm:space-y-16">
+      <section className="relative overflow-hidden rounded-3xl bg-stone-950 px-5 py-10 text-white sm:px-10 sm:py-14 lg:px-14">
+        <img
+          src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1800&q=85"
+          alt="A colourful spread of prepared food"
+          className="absolute inset-0 h-full w-full object-cover opacity-55"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-stone-950 via-stone-950/85 to-stone-950/35" />
+        <div className="relative max-w-2xl">
+          <p className="text-sm font-semibold text-brand-200">{greeting}</p>
+          <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
+            What are you craving today?
+          </h1>
+          <p className="mt-4 max-w-xl text-base leading-relaxed text-stone-200">
+            {timeSuggestion()} Browse real nearby menus or ask Genie to narrow them by taste, budget
+            and preferences.
+          </p>
+          <div className="mt-7 flex flex-col gap-2 rounded-2xl bg-white p-2 shadow-xl sm:flex-row">
+            <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
+              <Search className="h-5 w-5 shrink-0 text-stone-400" aria-hidden="true" />
+              <Input
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') submitPrompt();
+                }}
+                placeholder="Try “something spicy under ₹300”"
+                aria-label="Ask Genie what to eat"
+                className="border-0 px-0 py-2 text-stone-900 shadow-none focus:ring-0"
               />
-              Refresh status
-            </Button>
+            </div>
+            <button
+              type="button"
+              onClick={submitPrompt}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white transition hover:bg-brand-700"
+            >
+              <Sparkles className="h-4 w-4" />
+              Ask Genie
+            </button>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-3 text-sm">
+            <Link
+              to="/restaurants"
+              className="inline-flex items-center gap-1.5 font-semibold text-white hover:text-brand-200"
+            >
+              Explore restaurants <ArrowRight className="h-4 w-4" />
+            </Link>
+            {city ? (
+              <span className="inline-flex items-center gap-1.5 text-stone-300">
+                <MapPin className="h-4 w-4" />
+                Showing {city}
+              </span>
+            ) : null}
           </div>
         </div>
       </section>
 
-      <section aria-labelledby="connectivity-heading" className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 id="connectivity-heading" className="text-lg font-semibold text-stone-900">
-            Live Backend Connectivity
+      <section aria-labelledby="how-genie-helps">
+        <div className="mb-5 max-w-xl">
+          <p className="text-sm font-semibold text-brand-700">ORDER YOUR WAY</p>
+          <h2
+            id="how-genie-helps"
+            className="mt-1 text-2xl font-semibold tracking-tight text-stone-900"
+          >
+            A better way to decide what’s for dinner
           </h2>
-          <code className="rounded bg-stone-100 px-2 py-1 text-xs text-stone-700">
-            {frontendEnv.apiBaseUrl}
-          </code>
         </div>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          <Card>
-            <CardHeader className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-stone-900">Liveness (/health)</span>
-              {healthQuery.isPending ? (
-                <Badge variant="neutral">
-                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                  Checking
-                </Badge>
-              ) : healthQuery.isSuccess ? (
-                <Badge variant="success">
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Healthy
-                </Badge>
-              ) : (
-                <Badge variant="danger">
-                  <ServerCrash className="h-3.5 w-3.5" aria-hidden="true" />
-                  Unreachable
-                </Badge>
-              )}
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm text-stone-600">
-              {healthQuery.isPending ? (
-                <p>Connecting to backend health endpoint…</p>
-              ) : healthQuery.isSuccess ? (
-                <dl className="space-y-1.5">
-                  <div className="flex justify-between">
-                    <dt>Service</dt>
-                    <dd className="font-medium text-stone-900">{healthQuery.data.service}</dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt>Version</dt>
-                    <dd className="font-medium text-stone-900">{healthQuery.data.version}</dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt>Uptime</dt>
-                    <dd className="font-medium text-stone-900">
-                      {healthQuery.data.uptimeSeconds.toFixed(1)}s
-                    </dd>
-                  </div>
-                </dl>
-              ) : (
-                <p className="text-rose-700">{healthQuery.error.message}</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-stone-900">Readiness (/ready)</span>
-              {readinessQuery.isPending ? (
-                <Badge variant="neutral">Checking</Badge>
-              ) : readinessQuery.isSuccess ? (
-                <Badge variant={readinessQuery.data.data.ready ? 'success' : 'warning'}>
-                  {readinessQuery.data.data.ready
-                    ? 'Ready'
-                    : `Shell (${readinessQuery.data.httpStatus})`}
-                </Badge>
-              ) : (
-                <Badge variant="danger">Error</Badge>
-              )}
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm text-stone-600">
-              {readinessQuery.isPending ? (
-                <p>Checking dependency readiness…</p>
-              ) : readinessQuery.isSuccess ? (
-                <ul className="space-y-2">
-                  <li className="flex items-center justify-between gap-2">
-                    <span>Supabase Auth</span>
-                    <Badge
-                      variant={statusBadgeVariant(
-                        readinessQuery.data.data.dependencies.supabase.status,
-                      )}
-                    >
-                      {readinessQuery.data.data.dependencies.supabase.status}
-                    </Badge>
-                  </li>
-                  <li className="flex items-center justify-between gap-2">
-                    <span>PostgreSQL</span>
-                    <Badge
-                      variant={statusBadgeVariant(
-                        readinessQuery.data.data.dependencies.database.status,
-                      )}
-                    >
-                      {readinessQuery.data.data.dependencies.database.status}
-                    </Badge>
-                  </li>
-                  <li className="flex items-center justify-between gap-2">
-                    <span>Gemini API</span>
-                    <Badge
-                      variant={statusBadgeVariant(
-                        readinessQuery.data.data.dependencies.gemini.status,
-                      )}
-                    >
-                      {readinessQuery.data.data.dependencies.gemini.status}
-                    </Badge>
-                  </li>
-                </ul>
-              ) : (
-                <p className="text-rose-700">{readinessQuery.error.message}</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-stone-900">
-                Capabilities (/api/v1/status)
-              </span>
-              {statusQuery.isSuccess ? (
-                <Badge variant="brand">{statusQuery.data.phase}</Badge>
-              ) : (
-                <Badge variant="neutral">{statusQuery.isPending ? 'Checking' : 'Offline'}</Badge>
-              )}
-            </CardHeader>
-            <CardContent className="text-sm text-stone-600">
-              {statusQuery.isPending ? (
-                <p>Loading server capabilities…</p>
-              ) : statusQuery.isSuccess ? (
-                <ul className="space-y-1.5">
-                  {Object.entries(statusQuery.data.capabilities).map(([name, enabled]) => (
-                    <li key={name} className="flex items-center justify-between">
-                      <span className="truncate">{name}</span>
-                      {enabled ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-label="Enabled" />
-                      ) : (
-                        <XCircle
-                          className="h-4 w-4 text-stone-400"
-                          aria-label="Not yet implemented"
-                        />
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-rose-700">{statusQuery.error.message}</p>
-              )}
-            </CardContent>
-          </Card>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            [MessageCircleHeart, 'Talk it out', 'Tell Genie what sounds good in your own words.'],
+            [WalletCards, 'Stay on budget', 'Get recommendations around the amount you choose.'],
+            [
+              Leaf,
+              'Respect preferences',
+              'Diet and saved allergen settings are applied while you browse.',
+            ],
+            [Mic2, 'Go hands-free', 'Use Genie Live to speak your request and review it clearly.'],
+          ].map(([Icon, title, copy]) => {
+            const FeatureIcon = Icon as typeof MessageCircleHeart;
+            return (
+              <div
+                key={title as string}
+                className="rounded-2xl border border-stone-200 bg-white p-5 surface-shadow"
+              >
+                <FeatureIcon className="h-5 w-5 text-brand-700" aria-hidden="true" />
+                <h3 className="mt-4 font-semibold text-stone-900">{title as string}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-stone-600">{copy as string}</p>
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      <section className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-brand-600" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-stone-900">Supported Cities</h2>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            {SUPPORTED_CITIES.map((city) => (
-              <Badge key={city} variant="neutral">
-                {city}
-              </Badge>
-            ))}
-          </CardContent>
-        </Card>
+      <section aria-labelledby="cuisine-heading">
+        <div className="mb-5 flex items-end justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-brand-700">EXPLORE BY CUISINE</p>
+            <h2
+              id="cuisine-heading"
+              className="mt-1 text-2xl font-semibold tracking-tight text-stone-900"
+            >
+              Pick a flavour
+            </h2>
+          </div>
+          <Link
+            to="/restaurants"
+            className="hidden text-sm font-semibold text-brand-700 hover:text-brand-800 sm:block"
+          >
+            See all restaurants
+          </Link>
+        </div>
+        <div className="hide-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-4 sm:px-0 lg:grid-cols-8">
+          {CUISINES.map((cuisine) => (
+            <Link
+              key={cuisine}
+              to={`/restaurants?cuisine=${encodeURIComponent(cuisine)}`}
+              className="group relative h-32 w-32 shrink-0 overflow-hidden rounded-2xl sm:h-36 sm:w-auto"
+            >
+              <img
+                src={cuisineImage(cuisine)}
+                alt={`Representative ${cuisine} food`}
+                className="h-full w-full object-cover transition duration-500 group-hover:scale-110"
+                loading="lazy"
+              />
+              <span className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/5 to-transparent" />
+              <span className="absolute inset-x-3 bottom-3 text-sm font-semibold text-white">
+                {cuisine}
+              </span>
+            </Link>
+          ))}
+        </div>
+      </section>
 
-        <Card>
-          <CardHeader className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-brand-600" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-stone-900">Planned MCP Tools (/mcp)</h2>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            {MCP_TOOL_NAMES.map((tool) => (
-              <code
-                key={tool}
-                className="rounded bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-800"
-              >
-                {tool}
-              </code>
+      <section aria-labelledby="nearby-heading">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-brand-700">
+              {city ? `OPEN IN ${city.toUpperCase()}` : 'AVAILABLE RESTAURANTS'}
+            </p>
+            <h2
+              id="nearby-heading"
+              className="mt-1 text-2xl font-semibold tracking-tight text-stone-900"
+            >
+              Ready when you are
+            </h2>
+          </div>
+          <Link
+            to="/restaurants"
+            className="text-sm font-semibold text-brand-700 hover:text-brand-800"
+          >
+            Explore all <ArrowRight className="ml-1 inline h-4 w-4" />
+          </Link>
+        </div>
+        {restaurantQuery.isPending ? (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div
+                key={index}
+                className="h-72 animate-pulse rounded-2xl bg-stone-200 motion-reduce:animate-none"
+              />
             ))}
-          </CardContent>
-        </Card>
+          </div>
+        ) : restaurantQuery.isError ? (
+          <Alert variant="error">
+            We couldn’t load restaurants right now.{' '}
+            <button
+              type="button"
+              className="font-semibold underline"
+              onClick={() => void restaurantQuery.refetch()}
+            >
+              Try again
+            </button>
+          </Alert>
+        ) : restaurants.length ? (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {restaurants.map((restaurant) => (
+              <RestaurantCard key={restaurant.id} restaurant={restaurant} />
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-stone-200 bg-white px-6 py-10 text-center">
+            <ShoppingBasket className="mx-auto h-7 w-7 text-brand-600" />
+            <h3 className="mt-3 font-semibold text-stone-900">
+              No open restaurants to show just now
+            </h3>
+            <p className="mt-1 text-sm text-stone-600">
+              Explore the full catalogue to see every restaurant and its hours.
+            </p>
+            <Link
+              to="/restaurants"
+              className="mt-4 inline-flex text-sm font-semibold text-brand-700 hover:underline"
+            >
+              Browse restaurants
+            </Link>
+          </div>
+        )}
       </section>
     </div>
   );

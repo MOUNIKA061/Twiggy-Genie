@@ -7,7 +7,7 @@ import {
   type Diet,
   type ProfileResponse,
 } from '@twiggy/shared';
-import { LogOut, UserCircle } from 'lucide-react';
+import { UserCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Badge } from '../components/ui/Badge.js';
 import { Button } from '../components/ui/Button.js';
@@ -188,7 +188,7 @@ function ProfileForm({
 }
 
 export function ProfilePage() {
-  const { user, accessToken, profile, profileError, refreshProfile, signOut } = useAuth();
+  const { accessToken, profile, profileError, refreshProfile } = useAuth();
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -197,19 +197,15 @@ export function ProfilePage() {
           <div className="flex items-center gap-3">
             <UserCircle className="h-6 w-6 text-brand-600" aria-hidden="true" />
             <div>
-              <h1 className="text-xl font-semibold text-stone-900">Profile &amp; Safety Rules</h1>
-              <p className="text-sm text-stone-600">{user?.email ?? 'Signed-in account'}</p>
+              <h1 className="text-xl font-semibold text-stone-900">Profile &amp; preferences</h1>
+              <p className="text-sm text-stone-600">
+                Update how Twiggy Genie helps you choose food.
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Badge variant={profile?.is_complete ? 'success' : 'warning'}>
-              {profile?.is_complete ? 'Complete' : 'Incomplete'}
-            </Badge>
-            <Button variant="secondary" size="sm" onClick={() => void signOut()}>
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              Sign out
-            </Button>
-          </div>
+          <Badge variant={profile?.is_complete ? 'success' : 'warning'}>
+            {profile?.is_complete ? 'Preferences saved' : 'Finish setup'}
+          </Badge>
         </CardHeader>
         <CardContent className="space-y-5">
           {profileError ? <Alert variant="error">{profileError}</Alert> : null}
