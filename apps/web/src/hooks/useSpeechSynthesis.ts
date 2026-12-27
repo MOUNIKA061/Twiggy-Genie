@@ -55,7 +55,7 @@ export function useSpeechSynthesis() {
   }, []);
 
   const speak = useCallback(
-    (text: string, lang: string, onComplete?: () => void) => {
+    (text: string, lang: string, onComplete?: () => void, onStart?: () => void) => {
       const clean = text.trim();
       if (!clean || mutedRef.current || !isSpeechSynthesisSupported()) {
         onComplete?.();
@@ -83,6 +83,7 @@ export function useSpeechSynthesis() {
           if (epochRef.current !== myEpoch) return;
           setIsSpeaking(true);
           voiceDiagnostic('synthesis_started');
+          onStart?.();
         };
 
         utterance.onend = () => {

@@ -13,6 +13,7 @@ import { useAuth } from '../context/AuthContext.js';
 import { useCart } from '../hooks/useCart.js';
 import { useGenieChat } from '../hooks/useGenieChat.js';
 import { useVoiceSession } from '../hooks/useVoiceSession.js';
+import { buildLocalVoiceWelcome } from '../lib/voiceFormat.js';
 
 export function GeniePage() {
   const { user } = useAuth();
@@ -45,6 +46,9 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
   const [mobileTab, setMobileTab] = useState<'chat' | 'history' | 'cart'>('chat');
   const [cartExpanded, setCartExpanded] = useState(false);
   const sentPromptRef = useRef<string | null>(null);
+  const queuedPrompt = searchParams.get('prompt')?.trim() ?? '';
+  const hasRestoredConversation = Boolean(routeChatId) || genie.messages.length > 0;
+  const localWelcome = buildLocalVoiceWelcome(profile?.display_name);
   const hasCartItems = (cartState.cart?.item_count ?? 0) > 0;
   const showDesktopCart = hasCartItems || cartExpanded || Boolean(genie.pendingApproval);
 
@@ -104,7 +108,14 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
         speechSupported={voice.speechSupported}
         pendingApproval={genie.pendingApproval}
         isApproving={genie.isApproving}
-        onStart={() => void voice.startSession()}
+        welcomeText={localWelcome}
+        showWelcome={!queuedPrompt && !hasRestoredConversation}
+        onStart={() =>
+          void voice.startSession({
+            welcomeText: localWelcome,
+            greet: !queuedPrompt && !hasRestoredConversation,
+          })
+        }
         onResume={voice.resumeSession}
         onEnd={voice.endSession}
         onInterrupt={voice.interrupt}

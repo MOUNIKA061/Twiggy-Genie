@@ -12,6 +12,7 @@ export type VoiceApprovalDecision = ApprovalUtteranceDecision;
 export type VoiceSessionState =
   | 'idle'
   | 'requesting_permission'
+  | 'welcoming'
   | 'listening'
   | 'transcribing'
   | 'thinking'
@@ -20,6 +21,17 @@ export type VoiceSessionState =
   | 'paused'
   | 'error'
   | 'ended';
+
+/**
+ * Local and intentionally independent of the agent pipeline: beginning a voice
+ * session must not create a chat, call an LLM, or read commerce resources.
+ */
+export function buildLocalVoiceWelcome(displayName?: string | null): string {
+  const firstName = displayName?.trim().split(/\s+/)[0];
+  return firstName
+    ? `Hey ${firstName}! Good to have you here. What are you craving today?`
+    : 'Hey! Good to have you here. What are you craving today?';
+}
 
 /**
  * Strips Markdown, tables, JSON, UUIDs, and technical symbols so Genie never reads

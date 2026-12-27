@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { fetchOwnProfile } from '../lib/api.js';
 import { formatAuthError } from '../lib/authErrors.js';
+import { getAuthCallbackUrl, isSupabaseUserEmailVerified } from '../lib/authRedirect.js';
 import { queryKeys } from '../lib/queryKeys.js';
 import { getSupabaseBrowserClient } from '../lib/supabase.js';
 
@@ -91,6 +92,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void supabase.auth.getSession().then(async ({ data }) => {
       if (!active) return;
       const currentSession = data.session;
+      if (currentSession && !isSupabaseUserEmailVerified(currentSession.user)) {
+        // Reject previously issued or unverified sessions using authoritative Supabase state.
+        await supabase.auth.signOut();
+        if (!active) return;
+        lastUserIdRef.current = null;
+        queryClient.removeQueries({ queryKey: queryKeys.userRoot });
+        setSession(null);
+        setProfile(null);
+        setStatus('unauthenticated');
+        return;
+      }
       lastUserIdRef.current = currentSession?.user.id ?? null;
       setSession(currentSession);
       if (currentSession) {
@@ -105,6 +117,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!active) return;
+      if (nextSession && !isSupabaseUserEmailVerified(nextSession.user)) {
+        // Defer signOut out of onAuthStateChange to avoid Supabase Auth v2 internal lock deadlocks.
+        window.setTimeout(() => {
+          void supabase.auth.signOut();
+        }, 0);
+        lastUserIdRef.current = null;
+        queryClient.removeQueries({ queryKey: queryKeys.userRoot });
+        setSession(null);
+        setProfile(null);
+        setProfileError(null);
+        setStatus('unauthenticated');
+        return;
+      }
       const nextUserId = nextSession?.user.id ?? null;
       if (lastUserIdRef.current && lastUserIdRef.current !== nextUserId) {
         // Clear all private user-scoped TanStack Query caches on logout or user switch.
@@ -138,21 +163,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: 'Supabase authentication is not configured in apps/web/.env.' };
       }
 
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
 
       if (error) {
-        const emailUnconfirmed = error.message.toLowerCase().includes('email not confirmed');
+        const lower = error.message.toLowerCase();
+        const emailUnconfirmed =
+          lower.includes('email not confirmed') || lower.includes('email_not_confirmed');
         return {
-          error: formatAuthError(error.message, 'login'),
+          error: emailUnconfirmed
+            ? 'Please verify your email before signing in.'
+            : formatAuthError(error.message, 'login'),
           emailUnconfirmed,
+        };
+      }
+
+      if (data.session && !isSupabaseUserEmailVerified(data.session.user)) {
+        await supabase.auth.signOut();
+        lastUserIdRef.current = null;
+        queryClient.removeQueries({ queryKey: queryKeys.userRoot });
+        setSession(null);
+        setProfile(null);
+        setStatus('unauthenticated');
+        return {
+          error: 'Please verify your email before signing in.',
+          emailUnconfirmed: true,
         };
       }
       return { error: null };
     },
-    [supabase],
+    [supabase, queryClient],
   );
 
   const signUp = useCallback(
@@ -165,7 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: email.trim(),
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/login`,
+          emailRedirectTo: getAuthCallbackUrl('/auth/callback'),
         },
       });
 
@@ -173,9 +215,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: formatAuthError(error.message, 'signup') };
       }
 
+      const verified = isSupabaseUserEmailVerified(data.user ?? data.session?.user);
+      if (data.session && !verified) {
+        await supabase.auth.signOut();
+        setSession(null);
+        setProfile(null);
+        setStatus('unauthenticated');
+      }
+
       return {
         error: null,
-        requiresEmailConfirmation: !data.session,
+        requiresEmailConfirmation: !verified,
       };
     },
     [supabase],
@@ -191,7 +241,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         type: 'signup',
         email: email.trim(),
         options: {
-          emailRedirectTo: `${window.location.origin}/login`,
+          emailRedirectTo: getAuthCallbackUrl('/auth/callback'),
         },
       });
 
@@ -222,7 +272,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${window.location.origin}/reset-password`,
+        redirectTo: getAuthCallbackUrl('/reset-password'),
       });
 
       if (error) {

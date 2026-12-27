@@ -9,7 +9,6 @@ import {
   MessageSquareText,
   Mic,
   MicOff,
-  PhoneOff,
   ShoppingBag,
   Volume2,
   VolumeX,
@@ -54,6 +53,8 @@ interface GenieLiveExperienceProps {
   speechSupported: boolean;
   pendingApproval: GenieApprovalPreview | null;
   isApproving: boolean;
+  welcomeText: string;
+  showWelcome: boolean;
   onStart: () => void;
   onResume: () => void;
   onEnd: () => void;
@@ -111,6 +112,8 @@ export function GenieLiveExperience({
   speechSupported,
   pendingApproval,
   isApproving,
+  welcomeText,
+  showWelcome,
   onStart,
   onResume,
   onEnd,
@@ -133,7 +136,8 @@ export function GenieLiveExperience({
   const firstName = profile?.display_name?.trim().split(/\s+/)[0] ?? 'there';
   const recommendations = latestRecommendations(messages);
   const orders = latestOrders(messages);
-  const canInterrupt = state === 'speaking' || state === 'thinking' || state === 'executing';
+  const canInterrupt =
+    state === 'welcoming' || state === 'speaking' || state === 'thinking' || state === 'executing';
   const transcript = interimTranscript || lastUserTranscript;
 
   useEffect(() => subscribeVoiceDiagnostics(setDiagnostics), []);
@@ -208,6 +212,15 @@ export function GenieLiveExperience({
                 : 'Start a hands-free food conversation, or switch to chat whenever you prefer typing.'}
             </p>
 
+            {showWelcome ? (
+              <div
+                className="mt-4 w-full max-w-xl rounded-2xl border border-amber-200/15 bg-amber-100/[0.06] px-4 py-3 text-left text-sm leading-relaxed text-amber-50"
+                aria-live="polite"
+              >
+                <span className="font-semibold text-amber-200">Genie:</span> {welcomeText}
+              </div>
+            ) : null}
+
             <VoiceOrb state={state} audioLevel={audioLevel} variant="immersive" />
 
             <p
@@ -277,9 +290,9 @@ export function GenieLiveExperience({
                     type="button"
                     onClick={onEnd}
                     className="genie-live-control border-rose-300/40 text-rose-100 hover:bg-rose-500/15"
-                    aria-label="End voice session"
+                    aria-label="End conversation"
                   >
-                    <PhoneOff className="h-4 w-4" aria-hidden="true" /> End
+                    <X className="h-4 w-4" aria-hidden="true" /> End conversation
                   </button>
                 </>
               )}

@@ -140,6 +140,8 @@ describe('Phase 6.2 hybrid intent routing & negated-cancel safety', () => {
     expect(classifyToolScope('Show me vegetarian food under ₹300.')).toBe('discovery');
     expect(classifyToolScope('Suggest something for lunch.')).toBe('discovery');
     expect(classifyToolScope('Find the fastest eligible dish.')).toBe('discovery');
+    expect(classifyToolScope('Actually, something sweet instead.')).toBe('discovery');
+    expect(classifyToolScope("I'm tired. Something comforting.")).toBe('discovery');
     expect(classifyToolScope('Cancel my latest order')).toBe('order');
     expect(classifyToolScope('Reorder my previous meal')).toBe('order');
     expect(classifyToolScope('Get me Masala Dosa from R001 and prepare a preview')).toBe('full');

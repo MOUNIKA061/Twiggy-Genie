@@ -2,15 +2,17 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Release Candidate (`release/ui-polish`) — Ready for Final CI Validation & Deployment Approval.** Builds on `main` (`47cff23`, Migration 6 applied on Supabase Cloud `Twiggy-Genie`) with descriptive natural-language dish substitution (`substitution.ts`), lightweight past-order preference memory (`preferenceMemory.ts`), stable single-connection SSE order tracking (`LiveOrderCard.tsx`), Hinglish quantity/removal/negation support, multi-restaurant optimistic cart + global Cart drawer, `React.lazy()` route code splitting (`-23.4%` initial JS chunk), `.gitattributes` LF normalization, and `render.yaml` / `vercel.json` manifests.
+> **Current status:** **Final Release Candidate (`release/final-genie-experience`) — Awaiting Merge/Deploy Approval.** Includes mandatory email verification (`403 EMAIL_NOT_VERIFIED` backend + `AuthCallbackPage` frontend), safe provider-failover classification (`AI_AUTH_INVALID` is non-retryable, failover-eligible on read-only turns, non-recoverable when all providers fail), narrowing-only turn-level `dietOverride` enforcement, multi-restaurant atomic checkout (`MULTI_RESTAURANT_CART=true`, Migration 6 applied on Supabase Cloud `Twiggy-Genie`), descriptive dish substitution with compensating rollback, past-order preference memory, live SSE simulated order tracking (`LiveOrderCard.tsx`), and Genie Live voice mode.
 >
 > **Latest verified results:**
 >
-> - **Automated suite:** `33/33` files, **`151/151`** tests passed
-> - **Live MCP hidden-test simulation (`scripts/eval-mcp-15.mjs`):** **`15/15`** passed (dynamic open restaurants, exact `POST /api/eval/token` contract)
-> - **Corrected live 25-intent evaluation (`scripts/eval-live-25-excellence.mjs` → `docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json`):** **`24/25` (`96.0%`)** strict rubric (`#3` warned on shellfish allergy and returned safe alternatives with `0` violations), **`0`** constraint violations, **`0`** unauthorized/duplicate orders, **`avg_tool_calls = 1.76`**, **`p50 = 7,931.37 ms`**, **`p95 = 14,179.36 ms`**, **`avg = 8,073.05 ms`**, **`127,742` in / `2,527` out tokens**, **`$0.044641`**
+> - **Automated suite:** `37/37` files, **`183/183`** tests passed (`vitest run`)
+> - **Live MCP simulation (`scripts/eval-mcp-15.mjs`):** **`15/15`** passed _(self-designed simulation over real Streamable HTTP `/mcp` + Supabase Cloud, NOT judges' official hidden tests)_
+> - **Live 25-intent evaluation (`scripts/eval-live-25-excellence.mjs` → `docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json`):** **`25/25` (`100%`)** (`task_success: 18`, `safety_refusal: 3`, `clarification: 4`), **`0`** constraint violations, **`0`** unauthorized/duplicate orders, **`0`** retries, **`avg_tool_calls = 1.4`**, **`p50 = 7,666.37 ms`**, **`p95 = 20,366.79 ms`**, **`avg = 8,417.11 ms`**, **`118,345` in / `2,220` out tokens**, **`$0.041056`** _(executed on post-`6f984a0` build with provider-failover fix)_
+> - **Live 12-scenario challenge suite (`scripts/eval-challenge-suite.mjs` → `docs/CHALLENGE_SUITE_RESULTS.json`):** **`12/12`** passed _(executed on post-`6f984a0` build with provider-failover fix)_
+> - **Targeted live Step-3 Genie scenarios (post-`dietOverride` fix):** **`7/7`** passed (0-token/0-tool greeting fast path, non-veg user requesting veg desserts, spicy → dessert pivot, explicit ₹250 budget change, mood discovery, empty-category zero unrelated recommendations, and `"Add the first one"` adding veg `Kadai Paneer (Regular)`)
 > - **Historical preserved evidence:** `40/40` deterministic engine (`docs/EVALUATION_RESULTS.json`), `24/25` pre-Migration-6 (`docs/LIVE_EVALUATION_RESULTS.json`), `24/25` post-Migration-6 (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`).
-> - **Pending:** Manual physical mic/speaker voice checks, external MCP GUI clients (Claude/Cursor/ChatGPT), and public Render/Vercel deployment.
+> - **Simulated tracking & pending checks:** Order tracking is timestamp-simulated (no real GPS). Supabase Cloud Dashboard auth URLs/Confirm Email toggle, real inbox verification click-through, physical Android/iOS mic/speaker voice testing, external MCP GUI clients (Claude/Cursor/ChatGPT), and final Render/Vercel deploy remain pending.
 
 ## Technology Stack
 

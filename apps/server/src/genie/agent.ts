@@ -224,7 +224,7 @@ export function classifyToolScope(message: string): GenieToolScope {
       m,
     ) || isOrderingFoodPhrase;
   const looksLikeSearch =
-    /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|eat|hungry|under|below|i want|feel like|craving|chahiye|karo|dikhao|please)\b/.test(
+    /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|dessert|sweet|mithai|drink|beverage|eat|hungry|tired|comforting|light|celebrate|surprise|under|below|i want|feel like|craving|chahiye|karo|dikhao|please)\b/.test(
       m,
     ) || /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
 
@@ -1316,23 +1316,26 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     type: 'progress',
     message:
       toolScope === 'discovery'
-        ? 'Finding matching dishes…'
+        ? 'Understanding your request…'
         : needsPreferenceMemory
           ? 'Checking your preferences and past orders…'
-          : 'Checking your profile, cart, and recent orders…',
+          : toolScope === 'order'
+            ? 'Checking your order status…'
+            : 'Understanding your request…',
   });
 
   // Lazy intent-based context hydration:
-  // - Authoritative profile is ALWAYS read fresh from PostgreSQL (never cache safety-critical
-  //   diet or allergen restrictions across turns — prevents stale reads from another tab/device).
+  // - Authoritative profile is read fresh whenever discovery or cart/checkout safety needs it;
+  //   pure order tracking never needs dietary data and skips that unrelated query.
   // - Cart fetched ONLY when not a pure discovery turn.
   // - Orders fetched ONLY for order/history/personalization turns.
   const ctxStart = performance.now();
-  const shouldLoadOrders = toolScope !== 'discovery' || needsPreferenceMemory;
-  const shouldLoadCart = toolScope !== 'discovery';
+  const shouldLoadOrders = toolScope === 'order' || needsPreferenceMemory;
+  const shouldLoadCart = toolScope === 'full' || toolScope === 'cart';
+  const shouldLoadProfile = toolScope !== 'order';
   const [detail, profile, activeCart, recentOrders] = await Promise.all([
     getOwnedConversation(adminClient, userId, conversation.id),
-    findProfileByUserId(adminClient, userId),
+    shouldLoadProfile ? findProfileByUserId(adminClient, userId) : Promise.resolve(null),
     shouldLoadCart ? getCart(adminClient, userId, nowFn()) : Promise.resolve(null),
     shouldLoadOrders
       ? listOrders(adminClient, userId, nowFn(), lifecycleOpts)
@@ -1454,6 +1457,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       now: nowFn,
       profile,
       toolScope,
+      activeConstraints,
       lifecycleOptions: lifecycleOpts,
     });
 
@@ -1528,6 +1532,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
           if (
             !retriedOnce &&
+            classified.retryable &&
             classified.code === 'AI_RATE_LIMITED' &&
             retryAfterMs !== null &&
             retryAfterMs > 0 &&
@@ -1542,11 +1547,12 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
           const canFailover =
             i + 1 < providers.length &&
+            classified.failoverEligible &&
             isFailoverEligibleErrorCode(classified.code) &&
             !toolState.hasMutatedState &&
             !chunkEmitted;
 
-          if (isFailoverEligibleErrorCode(classified.code)) {
+          if (classified.failoverEligible && isFailoverEligibleErrorCode(classified.code)) {
             markProviderCooldown(
               candidate.provider,
               retryAfterMs

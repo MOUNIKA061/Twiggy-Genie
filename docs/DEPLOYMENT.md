@@ -82,11 +82,20 @@ Set only public build-time values in Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE
 4. Confirm `public.checkout_groups`, `orders.checkout_group_id`, nullable `carts.restaurant_id`, and `public.place_multi_order_atomic` exist and RLS is enabled.
 5. Deploy Render backend with `MULTI_RESTAURANT_CART=false` first, verify `/health`, `/ready`, and `/mcp` discovery.
 6. Flip `MULTI_RESTAURANT_CART=true` on Render, redeploy/restart, and smoke-test a 2-restaurant cart & grouped checkout using a disposable eval account.
-7. Deploy Vercel frontend with `VITE_API_BASE_URL` pointing to Render and configure Supabase Auth redirect URLs (`https://<vercel-frontend-domain>/reset-password`, `/login`).
-8. Verify HTTPS microphone access for Genie Live on the deployed Vercel origin.
+7. Deploy Vercel frontend with `VITE_API_BASE_URL` pointing to Render and configure Supabase Cloud Auth settings:
+   - **Site URL:** `https://twiggy-genie-omega-puce.vercel.app`
+   - **Redirect URLs:**
+     - `https://twiggy-genie-omega-puce.vercel.app/auth/callback`
+     - `https://twiggy-genie-omega-puce.vercel.app/reset-password`
+     - `https://twiggy-genie-omega-puce.vercel.app/**`
+     - `http://localhost:5173/**`
+     - `http://127.0.0.1:5173/**`
+   - **Confirm email:** **ON** (preserves mandatory verification on both frontend and backend `403 EMAIL_NOT_VERIFIED`).
+   - **SMTP:** Preserve existing **Brevo Custom SMTP** configuration.
+8. Verify HTTPS microphone access for Genie Live and real email verification link delivery on the deployed Vercel origin.
 
 ## Rollback Plan
 
-- **Runtime rollback (instant, zero data loss):** Set `MULTI_RESTAURANT_CART=false` on Railway and restart — existing single-restaurant checkout (`place_order_atomic`) and all historical orders remain intact.
-- **App rollback:** Roll back Railway/Vercel to the previous green deployment (`0022cc1` baseline).
+- **Runtime rollback (instant, zero data loss):** Set `MULTI_RESTAURANT_CART=false` on Render and restart — existing single-restaurant checkout (`place_order_atomic`) and all historical orders remain intact.
+- **App rollback:** Roll back Render (`https://twiggy-genie-8o5o.onrender.com`) and Vercel (`https://twiggy-genie-omega-puce.vercel.app`) to the previous green deployment on `main` (`8dae28d`).
 - **Schema safety:** Migration 6 is forward-only and non-destructive (no tables dropped, no existing orders deleted); never run `supabase db reset` on Supabase Cloud.

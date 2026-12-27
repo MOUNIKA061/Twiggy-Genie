@@ -285,7 +285,7 @@ describe('Phase 6.1 AI provider failover & circuit breaker', () => {
     ]);
   });
 
-  it('strictly forbids failover on business guardrails, auth, and confirmation errors', () => {
+  it('fails over only for provider failures, never business guardrails or confirmations', () => {
     expect(isFailoverEligibleErrorCode('AI_RATE_LIMITED')).toBe(true);
     expect(isFailoverEligibleErrorCode('AI_QUOTA_EXCEEDED')).toBe(true);
     expect(isFailoverEligibleErrorCode('AI_TIMEOUT')).toBe(true);
@@ -295,7 +295,7 @@ describe('Phase 6.1 AI provider failover & circuit breaker', () => {
     expect(isFailoverEligibleErrorCode('DIET_CONFLICT')).toBe(false);
     expect(isFailoverEligibleErrorCode('ALLERGEN_CONFLICT')).toBe(false);
     expect(isFailoverEligibleErrorCode('AUTH_REQUIRED')).toBe(false);
-    expect(isFailoverEligibleErrorCode('AI_AUTH_INVALID')).toBe(false);
+    expect(isFailoverEligibleErrorCode('AI_AUTH_INVALID')).toBe(true);
     expect(isFailoverEligibleErrorCode('CONFIRMATION_INVALID')).toBe(false);
     expect(isFailoverEligibleErrorCode('BUDGET_EXCEEDED')).toBe(false);
   });

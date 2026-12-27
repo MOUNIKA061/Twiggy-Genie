@@ -24,6 +24,13 @@ export interface UseVoiceSessionOptions {
   stopGeneration: () => void;
 }
 
+export interface VoiceSessionStartOptions {
+  /** Locally generated greeting for a genuinely new voice session. */
+  welcomeText?: string;
+  /** Typed prompts and restored conversations take precedence over a greeting. */
+  greet?: boolean;
+}
+
 /**
  * Reliable half-duplex JARVIS-like conversational voice state machine:
  * idle -> requesting_permission -> listening -> transcribing -> thinking/executing -> speaking -> listening
@@ -97,21 +104,27 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
         if (sessionEpochRef.current !== turnEpoch || !userActiveRef.current) return;
         const formatted = formatTextForSpeech(spoken);
         setLastSpokenReply(formatted);
-        setState('speaking');
-        synth.speak(formatted, languageRef.current, () => {
-          if (sessionEpochRef.current !== turnEpoch || !userActiveRef.current) return;
-          processingTurnRef.current = false;
-          if (backgroundPausedRef.current) {
-            setNeedsUserResume(true);
-            setState('paused');
-            return;
-          }
-          if (!mutedRef.current) {
-            startListeningRef.current();
-          } else {
-            setState('paused');
-          }
-        });
+        // Do not show Speaking until the browser's SpeechSynthesis.onstart fires.
+        setState('thinking');
+        synth.speak(
+          formatted,
+          languageRef.current,
+          () => {
+            if (sessionEpochRef.current !== turnEpoch || !userActiveRef.current) return;
+            processingTurnRef.current = false;
+            if (backgroundPausedRef.current) {
+              setNeedsUserResume(true);
+              setState('paused');
+              return;
+            }
+            if (!mutedRef.current) {
+              startListeningRef.current();
+            } else {
+              setState('paused');
+            }
+          },
+          () => setState('speaking'),
+        );
       };
 
       // Safe voice checkout confirmation interceptor when a preview is actively awaiting approval.
@@ -272,53 +285,92 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
     startListeningRef.current = startListening;
   });
 
-  const startSession = useCallback(() => {
-    sessionEpochRef.current += 1;
-    userActiveRef.current = true;
-    processingTurnRef.current = false;
-    setIsOpen(true);
-    setErrorMessage(null);
-    setIsMicMuted(false);
-    mutedRef.current = false;
-    setLastUserTranscript('');
-    setLastSpokenReply('');
-    setNeedsUserResume(false);
-    backgroundPausedRef.current = false;
-    setState('requesting_permission');
+  const startSession = useCallback(
+    (startOptions: VoiceSessionStartOptions = {}) => {
+      sessionEpochRef.current += 1;
+      userActiveRef.current = true;
+      processingTurnRef.current = false;
+      setIsOpen(true);
+      setErrorMessage(null);
+      setIsMicMuted(false);
+      mutedRef.current = false;
+      setLastUserTranscript('');
+      setLastSpokenReply('');
+      setNeedsUserResume(false);
+      backgroundPausedRef.current = false;
+      setState('requesting_permission');
 
-    voiceDiagnostic('voice_session_start_requested', {
-      secureContext: typeof window !== 'undefined' && window.isSecureContext,
-      recognitionSupported: rec.supported,
-      synthesisSupported: synth.supported,
-    });
+      voiceDiagnostic('voice_session_start_requested', {
+        secureContext: typeof window !== 'undefined' && window.isSecureContext,
+        recognitionSupported: rec.supported,
+        synthesisSupported: synth.supported,
+      });
 
-    if (!rec.supported) {
-      setErrorMessage(
-        'Voice recognition is not supported in this browser. Try Chrome or Edge, or use text chat.',
-      );
-      setState('error');
-      return;
-    }
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      userActiveRef.current = false;
-      setErrorMessage(
-        'Voice requires a secure HTTPS connection. Open Twiggy Genie over HTTPS and try again.',
-      );
-      setState('error');
-      return;
-    }
+      if (!rec.supported) {
+        setErrorMessage(
+          'Voice recognition is not supported in this browser. Try Chrome or Edge, or use text chat.',
+        );
+        setState('error');
+        return;
+      }
+      if (typeof window !== 'undefined' && !window.isSecureContext) {
+        userActiveRef.current = false;
+        setErrorMessage(
+          'Voice requires a secure HTTPS connection. Open Twiggy Genie over HTTPS and try again.',
+        );
+        setState('error');
+        return;
+      }
 
-    // Both calls run in the direct Start Talking tap. Do not await getUserMedia here:
-    // awaiting a permission probe loses mobile user activation before recognition.start().
-    synth.prime();
-    if (navigator.permissions?.query) {
-      void navigator.permissions
-        .query({ name: 'microphone' as PermissionName })
-        .then((permission) => voiceDiagnostic('microphone_permission', { state: permission.state }))
-        .catch(() => voiceDiagnostic('microphone_permission', { state: 'unavailable' }));
-    }
-    startListening();
-  }, [rec.supported, startListening, synth]);
+      // Both calls run in the direct Start Talking tap. Do not await getUserMedia here:
+      // awaiting a permission probe loses mobile user activation before recognition.start().
+      synth.prime();
+      // Ask for microphone access while still in the trusted tap. The transient
+      // stream is stopped immediately; SpeechRecognition remains the sole live
+      // input and is started after Genie has finished the welcome.
+      if (navigator.mediaDevices?.getUserMedia) {
+        void navigator.mediaDevices
+          .getUserMedia({ audio: true })
+          .then((stream) => {
+            stream.getTracks().forEach((track) => track.stop());
+            voiceDiagnostic('microphone_permission', { state: 'granted' });
+          })
+          .catch((error: unknown) => {
+            voiceDiagnostic('microphone_permission', {
+              state: 'denied_or_unavailable',
+              name: error instanceof Error ? error.name : 'unknown',
+            });
+          });
+      }
+      if (navigator.permissions?.query) {
+        void navigator.permissions
+          .query({ name: 'microphone' as PermissionName })
+          .then((permission) =>
+            voiceDiagnostic('microphone_permission', { state: permission.state }),
+          )
+          .catch(() => voiceDiagnostic('microphone_permission', { state: 'unavailable' }));
+      }
+      const welcome = startOptions.greet ? startOptions.welcomeText?.trim() : undefined;
+      if (welcome && synth.supported && !mutedRef.current) {
+        setLastSpokenReply(welcome);
+        setState('welcoming');
+        // Keep half-duplex turn taking: microphone activation begins only after
+        // the local greeting ends (or synthesis reports an error).
+        synth.speak(
+          welcome,
+          languageRef.current,
+          () => {
+            if (!userActiveRef.current) return;
+            startListeningRef.current();
+          },
+          () => setState('speaking'),
+        );
+        return;
+      }
+      startListening();
+    },
+    [rec.supported, startListening, synth],
+  );
 
   const endSession = useCallback(() => {
     sessionEpochRef.current += 1;

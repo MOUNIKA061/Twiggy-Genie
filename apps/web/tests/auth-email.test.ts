@@ -21,7 +21,7 @@ describe('auth email helpers', () => {
     expect(formatAuthError('Error sending confirmation mail', 'signup')).toMatch(
       /mail delivery issue/i,
     );
-    expect(formatAuthError('Email not confirmed', 'login')).toMatch(/confirm your email/i);
+    expect(formatAuthError('Email not confirmed', 'login')).toMatch(/verify your email/i);
     expect(formatAuthError('Invalid login credentials', 'login')).toBe(
       'Invalid email or password.',
     );

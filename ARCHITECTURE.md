@@ -137,13 +137,16 @@ These rules will be enforced deterministically in backend code and PostgreSQL co
 - **TypeScript 5.9.3 (pinned):** Avoided TS 7.x because `typescript-eslint@8.77.0` currently requires `typescript >=4.8.4 <6.1.0`.
 - **Zod v4 across shared/server:** Single validation source of truth shared between runtime env checks, API contracts, and future MCP schemas.
 
-## 9. Final Release Notes & Architectural Limitations (`release/ui-polish`)
+## 9. Final Release Notes & Architectural Limitations (`release/final-genie-experience`)
 
+- **Mandatory email verification:** Backend middleware (`auth.ts`) checks authoritative `user.email_confirmed_at ?? user.confirmed_at` via Supabase `getUser()`, returning `403 EMAIL_NOT_VERIFIED` for unverified ordinary accounts. Frontend `/auth/callback` (`AuthCallbackPage.tsx`) handles OTP and PKCE callbacks without double-exchanging codes; `AuthContext.tsx` defers unverified `signOut()` calls via `window.setTimeout(..., 0)` to avoid Auth v2 deadlocks.
+- **Provider failover classification (`errors.ts`, `providers.ts`):** Explicitly separates `retryable` (retrying the same provider), `failoverEligible` (switching to a different configured provider on read-only turns before any mutation/chunk), and client-facing `recoverable`. `AI_AUTH_INVALID` is `retryable: false`, `failoverEligible: true`, `recoverable: false` — never retries invalid credentials and never replays mutations.
+- **Narrowing-only diet overrides (`conversationState.ts`, `toolAdapter.ts`):** Explicit turn-level requests (e.g., a `nonveg` user asking for `"vegetarian food"`) set `dietOverride` and strictly narrow discovery queries via `strictestDiet()`, never weakening saved profile diet and clearing cleanly on topic pivots.
 - **Dish substitution (`substitute_cart_item`):** Implemented as **add-first ordering with compensating rollback** (pre-validates replacement safety, availability, quantity limits, and intended final cart total before mutating; restores prior quantity or removes replacement if original removal fails). It is **not** a single atomic PostgreSQL RPC transaction (no new cloud migration added).
 - **Simulated order tracking:** Lifecycle progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) is deterministically derived from persisted timestamps (`ORDER_SIM_MODE`); no real GPS or driver telemetry exists.
 - **Voice support:** Browser-native Web Speech API (`SpeechRecognition` / `SpeechSynthesis`), subject to browser compatibility and vendor remote recognition services.
-- **Code splitting:** Heavy routes (`GeniePage`, `DevelopersPage`, orders, catalog, profile, auth) use `React.lazy()` + `<Suspense>`, reducing the initial entry chunk from `888.59 kB` (`253.33 kB` gzip) to `680.85 kB` (`196.65 kB` gzip).
-- **Deployment status:** `render.yaml` and `vercel.json` are configured; public production deployment awaits approval.
+- **Code splitting:** Heavy routes (`GeniePage`, `DevelopersPage`, orders, catalog, profile, auth, `AuthCallbackPage`) use `React.lazy()` + `<Suspense>`.
+- **Deployment status:** Render (`https://twiggy-genie-8o5o.onrender.com`) and Vercel (`https://twiggy-genie-omega-puce.vercel.app`) are configured; final release merge/deployment awaits approval (rollback baseline: `main` @ `8dae28d`).
 
 ## 10. Technical Walkthrough (Design Rationale)
 

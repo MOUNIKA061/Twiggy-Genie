@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { extractActiveConstraints } from '../../src/genie/conversationState.js';
 import { rankDishCandidates, type CandidateDish } from '../../src/genie/discovery.js';
 import { classifyAiProviderError } from '../../src/genie/errors.js';
 import { resolveMealContext } from '../../src/genie/mealContext.js';
@@ -92,24 +93,61 @@ describe('Genie discovery, prompt safety, cost estimator & error classification'
     expect(unknown.pricingNote).toContain('No verified pricing entry');
   });
 
-  it('classifies Gemini provider errors safely without leaking raw credentials', () => {
-    expect(classifyAiProviderError(new Error('Invalid API key: AIzaSecret123')).code).toBe(
-      'AI_AUTH_INVALID',
+  it('distinguishes retryable, failover-eligible, and permanent provider errors without leaking credentials', () => {
+    const invalidCredential = classifyAiProviderError(new Error('Invalid API key: AIzaSecret123'));
+    expect(invalidCredential.code).toBe('AI_AUTH_INVALID');
+    expect(invalidCredential.retryable).toBe(false);
+    expect(invalidCredential.failoverEligible).toBe(true);
+    expect(invalidCredential.recoverable).toBe(false);
+    expect(invalidCredential.message).not.toContain('AIzaSecret123');
+
+    const rateLimited = classifyAiProviderError(new Error('HTTP 429 rate limit exceeded'));
+    expect(rateLimited.code).toBe('AI_RATE_LIMITED');
+    expect(rateLimited.retryable).toBe(true);
+    expect(rateLimited.failoverEligible).toBe(true);
+    expect(rateLimited.recoverable).toBe(true);
+
+    const quota = classifyAiProviderError(new Error('Quota exhausted for project'));
+    expect(quota.code).toBe('AI_QUOTA_EXCEEDED');
+    expect(quota.retryable).toBe(false);
+    expect(quota.failoverEligible).toBe(true);
+    expect(quota.recoverable).toBe(true);
+
+    const missingModel = classifyAiProviderError(new Error('Model xyz not found (404)'));
+    expect(missingModel.code).toBe('AI_MODEL_UNAVAILABLE');
+    expect(missingModel.retryable).toBe(false);
+    expect(missingModel.failoverEligible).toBe(true);
+    expect(missingModel.recoverable).toBe(false);
+
+    const timeout = classifyAiProviderError(new Error('Request aborted due to timeout'));
+    expect(timeout.code).toBe('AI_TIMEOUT');
+    expect(timeout.retryable).toBe(true);
+    expect(timeout.failoverEligible).toBe(true);
+    expect(timeout.recoverable).toBe(true);
+  });
+
+  it('extracts narrowing-only diet overrides without matching non-veg and clears on pivots', () => {
+    expect(extractActiveConstraints([], 'Suggest vegetarian food under ₹400.').dietOverride).toBe(
+      'veg',
     );
+    expect(extractActiveConstraints([], 'Show me Jain starters.').dietOverride).toBe('jain');
     expect(
-      classifyAiProviderError(new Error('Invalid API key: AIzaSecret123')).message,
-    ).not.toContain('AIzaSecret123');
-    expect(classifyAiProviderError(new Error('HTTP 429 rate limit exceeded')).code).toBe(
-      'AI_RATE_LIMITED',
-    );
-    expect(classifyAiProviderError(new Error('Quota exhausted for project')).code).toBe(
-      'AI_QUOTA_EXCEEDED',
-    );
-    expect(classifyAiProviderError(new Error('Model xyz not found (404)')).code).toBe(
-      'AI_MODEL_UNAVAILABLE',
-    );
-    expect(classifyAiProviderError(new Error('Request aborted due to timeout')).code).toBe(
-      'AI_TIMEOUT',
-    );
+      extractActiveConstraints([], 'Show me non-veg biryani under ₹400.').dietOverride,
+    ).toBeUndefined();
+    expect(
+      extractActiveConstraints(
+        [
+          {
+            id: 'm1',
+            conversation_id: 'c1',
+            role: 'user',
+            content: 'Show me vegetarian food under ₹400.',
+            metadata: {},
+            created_at: new Date().toISOString(),
+          },
+        ],
+        'Actually, I want desserts instead.',
+      ).dietOverride,
+    ).toBeUndefined();
   });
 });

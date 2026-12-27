@@ -546,4 +546,194 @@ describe('Phase 6.1 order awareness, fast path, live SSE tracking & provider fai
     expect(finalItems[0]?.dish_id).toBe('D8002');
     expect(finalItems[0]?.quantity).toBe(1);
   });
+
+  it('fails over to Groq without retrying Gemini on AI_AUTH_INVALID (read-only turn)', async () => {
+    const store = seedMcpCommerceStore();
+    const adminClient = createInMemoryCommerceClient(store);
+    let geminiCalls = 0;
+    const usage = {
+      inputTokens: { total: 40, noCache: 40, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 12, text: 12, reasoning: 0 },
+    };
+
+    const geminiBadKey = new MockLanguageModelV4({
+      doStream: async () => {
+        geminiCalls += 1;
+        throw new Error('401 Invalid API key: AIzaFakePrimarySecret');
+      },
+    });
+    const groqHealthy = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'text-start' as const, id: 't1' },
+            { type: 'text-delta' as const, id: 't1', delta: 'Groq recovered cleanly.' },
+            { type: 'text-end' as const, id: 't1' },
+            {
+              type: 'finish' as const,
+              finishReason: { unified: 'stop' as const, raw: 'stop' },
+              usage,
+            },
+          ],
+        }),
+      }),
+    });
+
+    let mcpUrl = '';
+    const { app, env } = makeTestApp(store, adminClient, {
+      providersOverride: [
+        { provider: 'gemini', model: geminiBadKey, modelName: 'gemini-3.5-flash-lite' },
+        { provider: 'groq', model: groqHealthy, modelName: 'openai/gpt-oss-20b' },
+      ],
+      createMcpSession: (userId: string) =>
+        createGenieMcpSession({ env, adminClient, userId, mcpEndpointUrl: mcpUrl }),
+    });
+
+    activeServer = await new Promise<Server>((resolve) => {
+      const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+    mcpUrl = `http://127.0.0.1:${(activeServer.address() as AddressInfo).port}/mcp`;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ message: 'Suggest something spicy' });
+
+    expect(res.status).toBe(200);
+    expect(geminiCalls).toBe(1);
+    const events = parseSseEvents(res.text);
+    const fb = events.find((e) => e.type === 'provider_fallback') as
+      { from: string; to: string } | undefined;
+    const done = events.find((e) => e.type === 'done') as
+      { metrics: { provider: string; fallback_used: boolean } } | undefined;
+    expect(fb?.from).toBe('gemini');
+    expect(fb?.to).toBe('groq');
+    expect(done?.metrics.provider).toBe('groq');
+    expect(done?.metrics.fallback_used).toBe(true);
+    expect(res.text).not.toContain('AIzaFakePrimarySecret');
+  });
+
+  it('does NOT replay mutations when Gemini hits AI_AUTH_INVALID after add_to_cart', async () => {
+    const store = seedMcpCommerceStore();
+    const adminClient = createInMemoryCommerceClient(store);
+    let primaryStep = 0;
+    let groqCalls = 0;
+    const usage = {
+      inputTokens: { total: 50, noCache: 50, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 10, text: 10, reasoning: 0 },
+    };
+
+    const geminiMutateThenBadKey = new MockLanguageModelV4({
+      doStream: async () => {
+        primaryStep += 1;
+        if (primaryStep === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: [
+                {
+                  type: 'tool-call' as const,
+                  toolCallId: 'tc-auth-mut',
+                  toolName: 'add_to_cart',
+                  input: JSON.stringify({ dish_id: 'D0001', quantity: 1 }),
+                },
+                {
+                  type: 'finish' as const,
+                  finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
+                  usage,
+                },
+              ],
+            }),
+          };
+        }
+        throw new Error('401 Invalid API key after mutation');
+      },
+    });
+    const groqShouldNotRun = new MockLanguageModelV4({
+      doStream: async () => {
+        groqCalls += 1;
+        throw new Error('Groq must NOT replay mutation');
+      },
+    });
+
+    let mcpUrl = '';
+    const { app, env } = makeTestApp(store, adminClient, {
+      providersOverride: [
+        { provider: 'gemini', model: geminiMutateThenBadKey, modelName: 'gemini-3.5-flash-lite' },
+        { provider: 'groq', model: groqShouldNotRun, modelName: 'openai/gpt-oss-20b' },
+      ],
+      createMcpSession: (userId: string) =>
+        createGenieMcpSession({ env, adminClient, userId, mcpEndpointUrl: mcpUrl }),
+    });
+
+    activeServer = await new Promise<Server>((resolve) => {
+      const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+    mcpUrl = `http://127.0.0.1:${(activeServer.address() as AddressInfo).port}/mcp`;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ message: 'Add Masala Dosa' });
+
+    expect(res.status).toBe(200);
+    expect(groqCalls).toBe(0);
+    const events = parseSseEvents(res.text);
+    expect(events.some((e) => e.type === 'provider_fallback')).toBe(false);
+    const errEvent = events.find((e) => e.type === 'error') as
+      { code: string; recoverable: boolean } | undefined;
+    expect(errEvent?.code).toBe('AI_AUTH_INVALID');
+    expect(errEvent?.recoverable).toBe(false);
+    expect([...store.cartItems.values()]).toHaveLength(1);
+  });
+
+  it('emits sanitized non-recoverable AI_AUTH_INVALID when both providers have invalid credentials', async () => {
+    const store = seedMcpCommerceStore();
+    const adminClient = createInMemoryCommerceClient(store);
+    let geminiCalls = 0;
+    let groqCalls = 0;
+
+    const geminiBad = new MockLanguageModelV4({
+      doStream: async () => {
+        geminiCalls += 1;
+        throw new Error('API key not valid: AIzaSecretOne');
+      },
+    });
+    const groqBad = new MockLanguageModelV4({
+      doStream: async () => {
+        groqCalls += 1;
+        throw new Error('401 Unauthorized: gsk_SecretTwo');
+      },
+    });
+
+    let mcpUrl = '';
+    const { app, env } = makeTestApp(store, adminClient, {
+      providersOverride: [
+        { provider: 'gemini', model: geminiBad, modelName: 'gemini-3.5-flash-lite' },
+        { provider: 'groq', model: groqBad, modelName: 'openai/gpt-oss-20b' },
+      ],
+      createMcpSession: (userId: string) =>
+        createGenieMcpSession({ env, adminClient, userId, mcpEndpointUrl: mcpUrl }),
+    });
+
+    activeServer = await new Promise<Server>((resolve) => {
+      const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+    mcpUrl = `http://127.0.0.1:${(activeServer.address() as AddressInfo).port}/mcp`;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ message: 'Find veg food' });
+
+    expect(res.status).toBe(200);
+    expect(geminiCalls).toBe(1);
+    expect(groqCalls).toBe(1);
+    const events = parseSseEvents(res.text);
+    const errEvent = events.find((e) => e.type === 'error') as
+      { code: string; recoverable: boolean; message: string } | undefined;
+    expect(errEvent?.code).toBe('AI_AUTH_INVALID');
+    expect(errEvent?.recoverable).toBe(false);
+    expect(errEvent?.message).not.toContain('AIzaSecretOne');
+    expect(errEvent?.message).not.toContain('gsk_SecretTwo');
+  });
 });
