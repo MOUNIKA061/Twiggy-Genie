@@ -42,7 +42,10 @@ export function createApp({
     }),
   );
 
-  const allowedOrigins = new Set([env.FRONTEND_URL]);
+  // REST CORS is deliberately independent from MCP's dedicated host/origin
+  // guard. Preview origins must be listed explicitly; never trust a domain
+  // pattern such as *.vercel.app.
+  const allowedOrigins = new Set([env.FRONTEND_URL, ...env.ADDITIONAL_ALLOWED_ORIGINS]);
   const restCors = cors({
     origin: (origin, callback) => {
       // Allow server-to-server, curl, and same-origin requests with no Origin header.

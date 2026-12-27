@@ -5,10 +5,16 @@
 ## Render + Vercel handoff
 
 `render.yaml` builds the backend from `docker/backend.Dockerfile` and deliberately leaves secrets
-and public URLs as dashboard-provided values. Set `FRONTEND_URL` to the exact Vercel origin and
+and public URLs as dashboard-provided values. Set `FRONTEND_URL` to the exact primary Vercel origin and
 `PUBLIC_BACKEND_URL` to the final Render HTTPS origin; both are required for REST CORS, MCP
 Host/Origin validation, and browser SSE. Set `MULTI_RESTAURANT_CART=true` only when the
 forward-only multi-restaurant migration has already been applied.
+
+For an approved Vercel preview, set `ADDITIONAL_ALLOWED_ORIGINS` on Render to the exact preview
+origin (or a comma-separated list of exact origins). Entries are normalized, and wildcards, paths,
+and malformed URLs are rejected. This allowlist applies only to REST endpoints; `/mcp` keeps its
+separate `MCP_ALLOWED_ORIGINS` and Host validation policy. Do not replace `FRONTEND_URL` with a
+preview origin, and never use a wildcard such as `*.vercel.app`.
 
 `vercel.json` builds the shared package before Vite and rewrites client routes to the SPA entry.
 Set only public build-time values in Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and
@@ -17,29 +23,30 @@ Set only public build-time values in Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE
 ## Architecture
 
 - **Frontend (`@twiggy/web`):** Vercel (static Vite SPA build)
-- **Backend & MCP (`@twiggy/server`):** Railway (Node.js 22 / Express 5 / Streamable HTTP `/mcp` + SSE `/api/chat`, `/api/orders/:id/events`)
+- **Backend & MCP (`@twiggy/server`):** Render (Node.js 22 / Express 5 / Streamable HTTP `/mcp` + SSE `/api/chat`, `/api/orders/:id/events`)
 - **Database & Auth:** Supabase Cloud (PostgreSQL 17, Auth, RLS)
 
 ## Environment Variables (Names Only — Never Commit Values)
 
 ### Frontend (Vercel)
 
-- `VITE_API_BASE_URL` (e.g. `https://<railway-backend-domain>`)
+- `VITE_API_BASE_URL` (e.g. `https://<render-backend-domain>`)
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
 
 > Never put `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, or `GROQ_API_KEY` in Vercel/frontend env vars.
 
-### Backend (Railway)
+### Backend (Render)
 
 - `NODE_ENV=production`
 - `HOST=0.0.0.0`
-- `PORT=4000` (or Railway-injected `$PORT`)
+- `PORT=4000` (or Render-injected `$PORT`)
 - `LOG_LEVEL=info`
 - `FRONTEND_URL=https://<vercel-frontend-domain>`
-- `PUBLIC_BACKEND_URL=https://<railway-backend-domain>`
-- `MCP_ALLOWED_HOSTS=<railway-backend-domain>`
-- `MCP_ALLOWED_ORIGINS=https://<vercel-frontend-domain>,https://<railway-backend-domain>`
+- `ADDITIONAL_ALLOWED_ORIGINS=https://<approved-vercel-preview-domain>` _(optional REST preview access only)_
+- `PUBLIC_BACKEND_URL=https://<render-backend-domain>`
+- `MCP_ALLOWED_HOSTS=<render-backend-domain>`
+- `MCP_ALLOWED_ORIGINS=https://<vercel-frontend-domain>,https://<render-backend-domain>`
 - `SUPABASE_URL`
 - `SUPABASE_PUBLISHABLE_KEY`
 - `SUPABASE_SECRET_KEY` _(server-only)_
@@ -73,9 +80,9 @@ Set only public build-time values in Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE
    npx supabase migration up --remote
    ```
 4. Confirm `public.checkout_groups`, `orders.checkout_group_id`, nullable `carts.restaurant_id`, and `public.place_multi_order_atomic` exist and RLS is enabled.
-5. Deploy Railway backend with `MULTI_RESTAURANT_CART=false` first, verify `/health`, `/ready`, and `/mcp` discovery.
-6. Flip `MULTI_RESTAURANT_CART=true` on Railway, redeploy/restart, and smoke-test a 2-restaurant cart & grouped checkout using a disposable eval account.
-7. Deploy Vercel frontend with `VITE_API_BASE_URL` pointing to Railway and configure Supabase Auth redirect URLs (`https://<vercel-frontend-domain>/reset-password`, `/login`).
+5. Deploy Render backend with `MULTI_RESTAURANT_CART=false` first, verify `/health`, `/ready`, and `/mcp` discovery.
+6. Flip `MULTI_RESTAURANT_CART=true` on Render, redeploy/restart, and smoke-test a 2-restaurant cart & grouped checkout using a disposable eval account.
+7. Deploy Vercel frontend with `VITE_API_BASE_URL` pointing to Render and configure Supabase Auth redirect URLs (`https://<vercel-frontend-domain>/reset-password`, `/login`).
 8. Verify HTTPS microphone access for Genie Live on the deployed Vercel origin.
 
 ## Rollback Plan

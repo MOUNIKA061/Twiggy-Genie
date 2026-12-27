@@ -19,13 +19,78 @@ const optionalUrl = z.preprocess(
   z.string().trim().url().optional(),
 );
 
+/**
+ * Browser Origin values never include a path, query, fragment, credentials, or
+ * a wildcard. Store the normalized URL origin so CORS comparisons are exact.
+ */
+function normalizeConfiguredOrigin(value: string): string | null {
+  if (value.includes('*')) return null;
+  try {
+    const parsed = new URL(value);
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+const exactOrigin = z
+  .string()
+  .trim()
+  .min(1)
+  .transform((value, context) => {
+    const origin = normalizeConfiguredOrigin(value);
+    if (!origin) {
+      context.addIssue({
+        code: 'custom',
+        message: 'must be an exact http(s) origin without a path or wildcard',
+      });
+      return z.NEVER;
+    }
+    return origin;
+  });
+
+const additionalAllowedOrigins = z
+  .preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z
+      .string()
+      .transform((value, context) => {
+        const origins: string[] = [];
+        for (const candidate of value.split(',')) {
+          const parsed = exactOrigin.safeParse(candidate);
+          if (!parsed.success) {
+            context.addIssue({
+              code: 'custom',
+              message: 'must be a comma-separated list of exact http(s) origins',
+            });
+            return z.NEVER;
+          }
+          origins.push(parsed.data);
+        }
+        return [...new Set(origins)];
+      })
+      .optional(),
+  )
+  .transform((origins) => origins ?? []);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().trim().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
-  FRONTEND_URL: z.string().trim().url().default('http://localhost:5173'),
+  FRONTEND_URL: exactOrigin.default('http://localhost:5173'),
+  ADDITIONAL_ALLOWED_ORIGINS: additionalAllowedOrigins,
   PUBLIC_BACKEND_URL: z.string().trim().url().default('http://localhost:4000'),
 
   SUPABASE_URL: optionalUrl,

@@ -146,6 +146,28 @@ describe('Structured conversation memory & pivot reset', () => {
     expect(constraints.maxBudgetInr).toBeUndefined();
     expect(constraints.spicyPreference).toBeUndefined();
   });
+
+  it('clears temporary discovery constraints at turn eleven when a new request pivots context', () => {
+    const history = [
+      'Find spicy food under 300 within 25 minutes',
+      'Show vegetarian mains',
+      'Make the budget 250',
+      'Keep it spicy',
+      'I want desserts instead',
+      'Under 200 please',
+      'Something mild',
+      'Show drinks instead',
+      'Within 15 minutes',
+      'Actually, I want snacks under 180',
+    ].map((content, index) => makeUserMsg(content, index + 1));
+
+    const constraints = extractActiveConstraints(history, 'Find pizza');
+
+    expect(constraints.requiredCategories).toEqual(['main']);
+    expect(constraints.maxBudgetInr).toBeUndefined();
+    expect(constraints.maxEtaMinutes).toBeUndefined();
+    expect(constraints.spicyPreference).toBeUndefined();
+  });
 });
 
 describe('Exact dish category relevance (all 47 dataset base dishes)', () => {

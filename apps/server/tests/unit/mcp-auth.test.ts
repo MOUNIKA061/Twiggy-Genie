@@ -20,6 +20,7 @@ describe('MCP authentication & transport guards', () => {
       LOG_LEVEL: 'silent',
       FRONTEND_URL: 'https://app.twiggy.example',
       PUBLIC_BACKEND_URL: 'https://api.twiggy.example',
+      ADDITIONAL_ALLOWED_ORIGINS: 'https://approved-preview.vercel.app',
       MCP_ALLOWED_ORIGINS: 'https://inspector.twiggy.example',
       MCP_ALLOWED_HOSTS: 'internal.railway.app',
     });
@@ -32,6 +33,7 @@ describe('MCP authentication & transport guards', () => {
     expect(prodOrigins.has('https://app.twiggy.example')).toBe(true);
     expect(prodOrigins.has('https://api.twiggy.example')).toBe(true);
     expect(prodOrigins.has('https://inspector.twiggy.example')).toBe(true);
+    expect(prodOrigins.has('https://approved-preview.vercel.app')).toBe(false);
     expect(prodOrigins.has('http://localhost:6274')).toBe(false);
     expect(prodOrigins.has('https://evil.example')).toBe(false);
 

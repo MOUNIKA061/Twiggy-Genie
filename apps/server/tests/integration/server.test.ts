@@ -61,6 +61,36 @@ describe('Twiggy server integration', () => {
     expect(preflight.headers['access-control-allow-credentials']).toBeUndefined();
   });
 
+  it('allows only explicit additional REST CORS origins without changing MCP policy', async () => {
+    const primaryOrigin = 'https://twiggy-genie-omega-puce.vercel.app';
+    const previewOrigin = 'https://twiggy-genie-preview.vercel.app';
+    const app = createTestApp({
+      FRONTEND_URL: primaryOrigin,
+      ADDITIONAL_ALLOWED_ORIGINS: `${previewOrigin}/,http://localhost:5173`,
+    });
+
+    const approved = await request(app)
+      .options('/api/cart')
+      .set('Origin', previewOrigin)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'Authorization, Content-Type');
+
+    expect(approved.status).toBe(204);
+    expect(approved.headers['access-control-allow-origin']).toBe(previewOrigin);
+    expect(approved.headers['access-control-allow-methods']).toContain('POST');
+    expect(approved.headers['access-control-allow-headers']).toContain('Authorization');
+    expect(approved.headers['access-control-allow-headers']).toContain('Content-Type');
+    expect(approved.headers['access-control-allow-credentials']).toBe('true');
+
+    const rejected = await request(app)
+      .options('/api/cart')
+      .set('Origin', 'https://unapproved-preview.vercel.app')
+      .set('Access-Control-Request-Method', 'POST');
+
+    expect(rejected.headers['access-control-allow-origin']).toBeUndefined();
+    expect(rejected.headers['access-control-allow-credentials']).toBeUndefined();
+  });
+
   it('GET /health returns expected liveness payload and security headers', async () => {
     const app = createTestApp();
     const res = await request(app).get('/health');

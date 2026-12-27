@@ -111,23 +111,24 @@ npm run dev:web
 
 ### Backend (`apps/server/.env.example`)
 
-| Variable                       | Default / Example       | Purpose                                       |
-| ------------------------------ | ----------------------- | --------------------------------------------- |
-| `NODE_ENV`                     | `development`           | `development`, `test`, or `production`        |
-| `PORT`                         | `4000`                  | HTTP server port                              |
-| `LOG_LEVEL`                    | `info`                  | Pino log level                                |
-| `FRONTEND_URL`                 | `http://localhost:5173` | Allowed CORS origin                           |
-| `PUBLIC_BACKEND_URL`           | `http://localhost:4000` | Public backend URL for callbacks/MCP metadata |
-| `SUPABASE_URL`                 | _(empty)_               | Supabase project URL                          |
-| `SUPABASE_PUBLISHABLE_KEY`     | _(empty)_               | Supabase public key                           |
-| `SUPABASE_SECRET_KEY`          | _(empty)_               | **Server-only** privileged Supabase key       |
-| `GEMINI_API_KEY`               | _(empty)_               | **Server-only** Gemini API key                |
-| `GEMINI_MODEL`                 | _(empty)_               | Gemini model identifier                       |
-| `CONFIRMATION_TTL_SECONDS`     | `300`                   | Expiry window for order confirmations         |
-| `HIGH_VALUE_ORDER_THRESHOLD`   | `2000`                  | Extra-confirmation threshold in INR           |
-| `MCP_TOKEN_TTL_DAYS`           | `30`                    | Default expiration window for user MCP tokens |
-| `EVAL_TOKEN_TTL_HOURS`         | `24`                    | Expiration window for eval session MCP tokens |
-| `EVAL_RATE_LIMIT_MAX_REQUESTS` | `30`                    | Max `/api/eval/token` requests per 15 min     |
+| Variable                       | Default / Example       | Purpose                                         |
+| ------------------------------ | ----------------------- | ----------------------------------------------- |
+| `NODE_ENV`                     | `development`           | `development`, `test`, or `production`          |
+| `PORT`                         | `4000`                  | HTTP server port                                |
+| `LOG_LEVEL`                    | `info`                  | Pino log level                                  |
+| `FRONTEND_URL`                 | `http://localhost:5173` | Allowed CORS origin                             |
+| `ADDITIONAL_ALLOWED_ORIGINS`   | _(empty)_               | Comma-separated exact REST CORS preview origins |
+| `PUBLIC_BACKEND_URL`           | `http://localhost:4000` | Public backend URL for callbacks/MCP metadata   |
+| `SUPABASE_URL`                 | _(empty)_               | Supabase project URL                            |
+| `SUPABASE_PUBLISHABLE_KEY`     | _(empty)_               | Supabase public key                             |
+| `SUPABASE_SECRET_KEY`          | _(empty)_               | **Server-only** privileged Supabase key         |
+| `GEMINI_API_KEY`               | _(empty)_               | **Server-only** Gemini API key                  |
+| `GEMINI_MODEL`                 | _(empty)_               | Gemini model identifier                         |
+| `CONFIRMATION_TTL_SECONDS`     | `300`                   | Expiry window for order confirmations           |
+| `HIGH_VALUE_ORDER_THRESHOLD`   | `2000`                  | Extra-confirmation threshold in INR             |
+| `MCP_TOKEN_TTL_DAYS`           | `30`                    | Default expiration window for user MCP tokens   |
+| `EVAL_TOKEN_TTL_HOURS`         | `24`                    | Expiration window for eval session MCP tokens   |
+| `EVAL_RATE_LIMIT_MAX_REQUESTS` | `30`                    | Max `/api/eval/token` requests per 15 min       |
 
 ## Key API & MCP Endpoints
 

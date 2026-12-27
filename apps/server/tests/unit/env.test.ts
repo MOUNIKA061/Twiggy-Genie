@@ -33,6 +33,30 @@ describe('parseEnv', () => {
     expect(isGeminiConfigured(env)).toBe(false);
   });
 
+  it('normalizes an explicit REST CORS preview allowlist', () => {
+    const env = parseEnv({
+      FRONTEND_URL: 'https://twiggy-genie.example/',
+      ADDITIONAL_ALLOWED_ORIGINS:
+        ' https://preview-one.vercel.app/ , http://localhost:5173,https://preview-one.vercel.app ',
+    });
+
+    expect(env.FRONTEND_URL).toBe('https://twiggy-genie.example');
+    expect(env.ADDITIONAL_ALLOWED_ORIGINS).toEqual([
+      'https://preview-one.vercel.app',
+      'http://localhost:5173',
+    ]);
+  });
+
+  it('rejects malformed, wildcard, and path-based REST CORS origins', () => {
+    for (const ADDITIONAL_ALLOWED_ORIGINS of [
+      'https://*.vercel.app',
+      'not-a-url',
+      'https://preview.vercel.app/with-a-path',
+    ]) {
+      expect(() => parseEnv({ ADDITIONAL_ALLOWED_ORIGINS })).toThrow(EnvValidationError);
+    }
+  });
+
   it('reports configured when both URL/key pairs are supplied', () => {
     const env = parseEnv({
       SUPABASE_URL: 'https://example.supabase.co',
