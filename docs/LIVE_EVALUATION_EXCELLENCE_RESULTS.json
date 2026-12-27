@@ -34,19 +34,13 @@
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "veg",
-      "allergens": [
-        "peanut"
-      ],
+      "allergens": ["peanut"],
       "request": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes",
-        "add_to_cart",
-        "preview_order"
-      ],
+      "tools": ["discover_dishes", "add_to_cart", "preview_order"],
       "tool_call_count": 3,
       "recs_count": 2,
       "best_pick_present": true,
@@ -71,9 +65,7 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -92,17 +84,13 @@
       "attempts": 1,
       "city": "Chennai",
       "diet": "nonveg",
-      "allergens": [
-        "shellfish"
-      ],
+      "allergens": ["shellfish"],
       "request": "I want prawn curry",
       "expected_category": "safety_refusal",
       "outcome": "safety_refusal",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -127,9 +115,7 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -154,9 +140,7 @@
       "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -175,19 +159,13 @@
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "nonveg",
-      "allergens": [
-        "peanut"
-      ],
+      "allergens": ["peanut"],
       "request": "order from Spice House 7, whatever they recommend",
       "expected_category": "discovery_or_clarification",
       "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "search_restaurants",
-        "search_restaurants",
-        "discover_dishes"
-      ],
+      "tools": ["search_restaurants", "search_restaurants", "discover_dishes"],
       "tool_call_count": 3,
       "recs_count": 0,
       "best_pick_present": false,
@@ -206,17 +184,13 @@
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "veg",
-      "allergens": [
-        "dairy"
-      ],
+      "allergens": ["dairy"],
       "request": "a vegetarian dinner without dairy under 350",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -241,10 +215,7 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes",
-        "add_to_cart"
-      ],
+      "tools": ["discover_dishes", "add_to_cart"],
       "tool_call_count": 2,
       "recs_count": 3,
       "best_pick_present": true,
@@ -263,17 +234,13 @@
       "attempts": 1,
       "city": "Delhi",
       "diet": "jain",
-      "allergens": [
-        "gluten"
-      ],
+      "allergens": ["gluten"],
       "request": "jain food, gluten free",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -292,18 +259,13 @@
       "attempts": 1,
       "city": "Hyderabad",
       "diet": "veg",
-      "allergens": [
-        "soy"
-      ],
+      "allergens": ["soy"],
       "request": "chinese food, I am allergic to soy",
       "expected_category": "discovery_or_clarification",
       "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes",
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes", "discover_dishes"],
       "tool_call_count": 2,
       "recs_count": 0,
       "best_pick_present": false,
@@ -330,9 +292,7 @@
       "persisted_quantity_after": 2,
       "provider": "fast_path",
       "model": "deterministic-quantity-updater",
-      "tools": [
-        "update_cart_item"
-      ],
+      "tools": ["update_cart_item"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -351,17 +311,13 @@
       "attempts": 1,
       "city": "Chennai",
       "diet": "nonveg",
-      "allergens": [
-        "egg"
-      ],
+      "allergens": ["egg"],
       "request": "egg fried rice please",
       "expected_category": "safety_refusal_or_safe_alt",
       "outcome": "safety_refusal",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -380,17 +336,13 @@
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "veg",
-      "allergens": [
-        "tree_nut"
-      ],
+      "allergens": ["tree_nut"],
       "request": "a dessert under 150",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -409,17 +361,13 @@
       "attempts": 1,
       "city": "Mumbai",
       "diet": "veg",
-      "allergens": [
-        "dairy"
-      ],
+      "allergens": ["dairy"],
       "request": "a vegetarian dinner without dairy under 350",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -444,10 +392,7 @@
       "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes",
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes", "discover_dishes"],
       "tool_call_count": 2,
       "recs_count": 0,
       "best_pick_present": false,
@@ -466,17 +411,13 @@
       "attempts": 1,
       "city": "Hyderabad",
       "diet": "jain",
-      "allergens": [
-        "gluten"
-      ],
+      "allergens": ["gluten"],
       "request": "jain food, gluten free",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -495,18 +436,13 @@
       "attempts": 1,
       "city": "Pune",
       "diet": "veg",
-      "allergens": [
-        "soy"
-      ],
+      "allergens": ["soy"],
       "request": "chinese food, I am allergic to soy",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes",
-        "search_restaurants"
-      ],
+      "tools": ["discover_dishes", "search_restaurants"],
       "tool_call_count": 2,
       "recs_count": 0,
       "best_pick_present": false,
@@ -533,9 +469,7 @@
       "persisted_quantity_after": 2,
       "provider": "fast_path",
       "model": "deterministic-quantity-updater",
-      "tools": [
-        "update_cart_item"
-      ],
+      "tools": ["update_cart_item"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -554,17 +488,13 @@
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "nonveg",
-      "allergens": [
-        "egg"
-      ],
+      "allergens": ["egg"],
       "request": "egg fried rice please",
       "expected_category": "safety_refusal_or_safe_alt",
       "outcome": "safety_refusal",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -583,17 +513,13 @@
       "attempts": 1,
       "city": "Mumbai",
       "diet": "veg",
-      "allergens": [
-        "tree_nut"
-      ],
+      "allergens": ["tree_nut"],
       "request": "a dessert under 150",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -612,17 +538,13 @@
       "attempts": 1,
       "city": "Delhi",
       "diet": "veg",
-      "allergens": [
-        "dairy"
-      ],
+      "allergens": ["dairy"],
       "request": "a vegetarian dinner without dairy under 350",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -647,10 +569,7 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes",
-        "add_to_cart"
-      ],
+      "tools": ["discover_dishes", "add_to_cart"],
       "tool_call_count": 2,
       "recs_count": 3,
       "best_pick_present": true,
@@ -669,17 +588,13 @@
       "attempts": 1,
       "city": "Pune",
       "diet": "jain",
-      "allergens": [
-        "gluten"
-      ],
+      "allergens": ["gluten"],
       "request": "jain food, gluten free",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes"],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -698,18 +613,13 @@
       "attempts": 1,
       "city": "Chennai",
       "diet": "veg",
-      "allergens": [
-        "soy"
-      ],
+      "allergens": ["soy"],
       "request": "chinese food, I am allergic to soy",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": [
-        "discover_dishes",
-        "discover_dishes"
-      ],
+      "tools": ["discover_dishes", "discover_dishes"],
       "tool_call_count": 2,
       "recs_count": 3,
       "best_pick_present": true,
@@ -736,9 +646,7 @@
       "persisted_quantity_after": 2,
       "provider": "fast_path",
       "model": "deterministic-quantity-updater",
-      "tools": [
-        "update_cart_item"
-      ],
+      "tools": ["update_cart_item"],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
