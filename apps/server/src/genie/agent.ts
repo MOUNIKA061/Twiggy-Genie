@@ -31,7 +31,6 @@ import {
 } from '../services/conversation.service.js';
 import { listOrders } from '../services/order.service.js';
 import { computeRemainingEtaMinutes, isActiveOrderStatus } from '../simulator/orderLifecycle.js';
-import { profileCache } from '../utils/cache.js';
 import {
   buildLocalRecallReply,
   isCapabilityQuestion,
@@ -1324,22 +1323,16 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
   });
 
   // Lazy intent-based context hydration:
-  // - User-scoped profile cache (30s TTL, invalidated on PATCH /api/profile, never shared across users)
-  // - Cart fetched ONLY when not a pure discovery turn
-  // - Orders fetched ONLY for order/history/personalization turns
+  // - Authoritative profile is ALWAYS read fresh from PostgreSQL (never cache safety-critical
+  //   diet or allergen restrictions across turns — prevents stale reads from another tab/device).
+  // - Cart fetched ONLY when not a pure discovery turn.
+  // - Orders fetched ONLY for order/history/personalization turns.
   const ctxStart = performance.now();
   const shouldLoadOrders = toolScope !== 'discovery' || needsPreferenceMemory;
   const shouldLoadCart = toolScope !== 'discovery';
-  const cachedProfileEntry = profileCache.get(`profile:${userId}`, nowFn().getTime()) as
-    Awaited<ReturnType<typeof findProfileByUserId>> | undefined;
   const [detail, profile, activeCart, recentOrders] = await Promise.all([
     getOwnedConversation(adminClient, userId, conversation.id),
-    cachedProfileEntry !== undefined
-      ? Promise.resolve(cachedProfileEntry)
-      : findProfileByUserId(adminClient, userId).then((row) => {
-          profileCache.set(`profile:${userId}`, row, nowFn().getTime());
-          return row;
-        }),
+    findProfileByUserId(adminClient, userId),
     shouldLoadCart ? getCart(adminClient, userId, nowFn()) : Promise.resolve(null),
     shouldLoadOrders
       ? listOrders(adminClient, userId, nowFn(), lifecycleOpts)
