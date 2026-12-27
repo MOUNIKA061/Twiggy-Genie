@@ -12,6 +12,8 @@ export interface PersistedUserConstraints {
   maxEtaMinutes?: number;
   requiredCategories: Array<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'>;
   spicyPreference?: 'spicy' | 'mild';
+  /** Narrowing-only diet request from the current conversation turn (never weakens saved profile diet). */
+  dietOverride?: 'veg' | 'jain' | 'eggetarian';
 }
 
 const WORD_NUMBERS: Record<string, number> = {
@@ -156,6 +158,7 @@ export function extractActiveConstraints(
   let maxEtaMinutes: number | undefined;
   let requiredCategories: Array<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'> = [];
   let spicyPreference: 'spicy' | 'mild' | undefined;
+  let dietOverride: 'veg' | 'jain' | 'eggetarian' | undefined;
 
   for (const text of allUserTexts) {
     const lower = text.trim().toLowerCase();
@@ -167,6 +170,15 @@ export function extractActiveConstraints(
       maxEtaMinutes = undefined;
       requiredCategories = [];
       spicyPreference = undefined;
+      dietOverride = undefined;
+    }
+
+    if (/\bjain\b/.test(lower)) {
+      dietOverride = 'jain';
+    } else if (/(?<!non[\s-])\b(veg|vegetarian|pure veg|shakahari)\b/.test(lower)) {
+      dietOverride = 'veg';
+    } else if (/\beggetarian\b/.test(lower)) {
+      dietOverride = 'eggetarian';
     }
 
     const budgetMatch =
@@ -200,11 +212,13 @@ export function extractActiveConstraints(
     ...(maxEtaMinutes !== undefined ? { maxEtaMinutes } : {}),
     requiredCategories,
     ...(spicyPreference ? { spicyPreference } : {}),
+    ...(dietOverride ? { dietOverride } : {}),
   };
 }
 
 export function formatActiveConstraintsSummary(c: PersistedUserConstraints): string {
   const parts: string[] = [];
+  if (c.dietOverride) parts.push(`diet=${c.dietOverride}`);
   if (c.maxBudgetInr !== undefined) parts.push(`combined_budget<=₹${c.maxBudgetInr}`);
   if (c.maxEtaMinutes !== undefined) parts.push(`eta<=${c.maxEtaMinutes}m`);
   if (c.requiredCategories.length > 0) parts.push(`categories=[${c.requiredCategories.join('+')}]`);

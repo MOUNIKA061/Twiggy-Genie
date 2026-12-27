@@ -162,3 +162,44 @@ Machine-readable output: [CHALLENGE_SUITE_RESULTS.json](CHALLENGE_SUITE_RESULTS.
 - **Simulated order tracking:** Delivery statuses (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) advance deterministically from persisted timestamps (`ORDER_SIM_MODE`); no real GPS or driver telemetry is used.
 - **Browser-dependent voice support:** Genie Live relies on browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition` + `SpeechSynthesis`), which varies by browser and may use the browser vendor's remote recognition service.
 - **Deployment status:** `render.yaml` and `vercel.json` are prepared and validated locally; public production URLs are pending hosting deployment approval.
+
+---
+
+## 8. Final Release Verification (`release/final-genie-experience`, post-`6f984a0`)
+
+This section records the latest verification executed on `release/final-genie-experience` after committing P0 auth/verification fixes (`6f984a0`), refining provider-failover error classification (`errors.ts`, `providers.ts`, `agent.ts`), and fixing narrowing-only turn-level diet enforcement (`conversationState.ts`, `toolAdapter.ts`).
+
+### 8.1 Automated Release Gate (Current Working Tree)
+
+- **Formatting (`prettier`):** clean on all modified/new TypeScript files
+- **ESLint (`npm run lint`):** `0` errors, `0` warnings
+- **Typecheck (`npm run typecheck`):** passed (`@twiggy/shared`, `@twiggy/server`, `@twiggy/web`)
+- **Automated Tests (`npm run test`):** **`37 / 37` test files, `183 / 183` tests passed** (`19.92s`) — includes 3 new `AI_AUTH_INVALID` failover/no-replay/both-fail integration tests (`genie-phase61.test.ts`), expanded error-classification unit assertions (`retryable`, `failoverEligible`, `recoverable`), and narrowing-only `dietOverride` unit tests (`genie-discovery.test.ts`).
+- **Production Builds (`npm run build`):** passed (`index-D8m4FdZx.js 682.69 kB`, `GeniePage-GG75Oxt9.js 185.48 kB`, `AuthCallbackPage-DeB2DlO9.js 3.96 kB`)
+- **Seed Validation (`npm run db:seed:validate`):** passed (`120` restaurants, `3,000` dishes, `40` intents)
+
+### 8.2 Live Suites Executed Against Rebuilt Backend + Supabase Cloud (`post-6f984a0` + provider-failover fix)
+
+- **15-Scenario Live MCP Simulation (`scripts/eval-mcp-15.mjs`):** **`15 / 15` PASSED** _(self-designed simulation against live `/mcp` + Supabase Cloud, NOT judges' official hidden tests)_.
+- **25-Intent Live Evaluation (`scripts/eval-live-25-excellence.mjs` → [LIVE_EVALUATION_EXCELLENCE_RESULTS.json](LIVE_EVALUATION_EXCELLENCE_RESULTS.json)):**
+  - **Passed:** **`25 / 25` (`100%`)** (`task_success: 18`, `safety_refusal: 3`, `clarification: 4`), **`0`** retries
+  - **Safety:** **`0`** constraint violations, **`0`** unauthorized orders, **`0`** duplicate orders
+  - **Providers:** `gemini: 22`, `fast_path: 3`
+  - **Efficiency:** `avg_tool_calls = 1.4`, `p50 = 7,666.37 ms`, `p95 = 20,366.79 ms`, `avg = 8,417.11 ms`, `118,345` in / `2,220` out tokens, **`$0.041056`**
+  - _Honest note:_ Cleanup logged `ERR Database error deleting user` on the disposable eval account after the run completed.
+- **12-Scenario Live Challenge Suite (`scripts/eval-challenge-suite.mjs` → [CHALLENGE_SUITE_RESULTS.json](CHALLENGE_SUITE_RESULTS.json)):** **`12 / 12` PASSED** (including descriptive swap to lower-spice `Jeera Rice`, multi-turn qty `[2,1,2]`, ordinal removal, 2-restaurant atomic checkout, live SSE tracking push, preference memory, prompt-injection resistance, peanut/Jain/high-value `422`, Hinglish qty/negation, and ambiguous clarification).
+
+### 8.3 Live Defect Caught & Fixed (`post-dietOverride` Re-Verification)
+
+- During targeted Step-3 live testing, a `nonveg` user asking `"Suggest vegetarian food under ₹400."` caused Gemini to call `discover_dishes({ query: "vegetarian" })` without `diet: "veg"`, which previously fell back to `profile.diet` (`nonveg`) and returned `Rogan Josh`.
+- Fixed deterministically in `conversationState.ts` (`dietOverride`, cleared on pivots, ignoring `non-veg`) and `toolAdapter.ts` (`strictestDiet()` narrowing-only enforcement).
+- **Re-run Step-3 Live Suite (7 scenarios, after rebuild & restart):** **`7 / 7` PASSED** (`greeting fast_path 0 tok / 0 tools`, `non-veg requesting veg desserts under ₹300 → 3 veg desserts`, `spicy → desserts pivot`, `budget <= ₹250`, `mood comfort`, `Ethiopian injera → 0 unrelated recs`, and `"Add the first one"` → `Kadai Paneer (Regular)(veg)` added to cart).
+- _Note on scope:_ The `25/25` live eval and `12/12` challenge suite above were run immediately prior to the narrowing-only `dietOverride` commit (not re-run again after that narrow fix).
+
+### 8.4 Still Pending Manual / External Verification
+
+- Supabase Cloud Dashboard manual configuration (Site URL, exact Redirect URLs incl. `/auth/callback` & `/reset-password`, Confirm Email ON, Brevo SMTP preserved).
+- Real inbox verification email delivery & live link click-through (desktop + mobile/cross-browser).
+- Physical Android Chrome / iPhone Safari microphone & speaker testing for Genie Live.
+- External MCP GUI clients (Claude Desktop, Cursor, ChatGPT).
+- Final merge into `main` and Render/Vercel deployment (rollback baseline: `main` @ `8dae28d`).

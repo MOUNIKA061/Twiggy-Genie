@@ -264,3 +264,18 @@ This document records actual AI assistance used during development.
 - Physical Chrome/Edge microphone/speaker testing and external MCP GUI clients (Claude Desktop, Cursor, ChatGPT) remain manual pending checks.
 - Intent `#17` timed out at `61,825 ms` (`AI_TIMEOUT`, `0` violations) during late-night evaluation.
 - Final merge into `main` and Railway/Vercel production deployment await explicit release approval.
+
+## Final Auth Hardening, Provider-Failover Refinement & Diet-Narrowing Fix (2026-12-27)
+
+### Task Performed
+
+- On `release/final-genie-experience`, fixed P0 production auth blockers (`6f984a0`): authoritative backend email verification (`403 EMAIL_NOT_VERIFIED`), dedicated `/auth/callback` route with PKCE single-exchange guard and open-redirect sanitization, deferred `signOut()` in `onAuthStateChange` to prevent Auth v2 deadlocks, post-signup verification screen, and replacement of the last `PhoneOff` icon with `Square` (`End session`).
+- Refined provider-failover error classification (`errors.ts`, `providers.ts`, `agent.ts`): explicitly separated `retryable` (same provider), `failoverEligible` (switch provider on read-only turns before mutations/output), and client-facing `recoverable`. `AI_AUTH_INVALID` is now `retryable: false`, `failoverEligible: true`, `recoverable: false` with 3 new integration regression tests in `genie-phase61.test.ts` and expanded unit assertions in `genie-discovery.test.ts`.
+- Caught and fixed a live P0 diet-narrowing defect where a `nonveg` user requesting `"Suggest vegetarian food under ₹400."` received `Rogan Josh` when Gemini omitted `diet: "veg"` — added narrowing-only `dietOverride` extraction (`conversationState.ts`) and `strictestDiet()` enforcement (`toolAdapter.ts`).
+- Rebuilt and verified locally: `37/37` test files (`183/183` tests), `lint`, `typecheck`, `build`, `db:seed:validate`, `15/15` live MCP simulation, `25/25` live intents (`$0.041056`, `0` violations), `12/12` live challenge suite, and `7/7` targeted post-fix Step-3 Genie scenarios.
+
+### Known Limitations
+
+- Real inbox email verification click-through (pending manual Supabase Cloud Dashboard Site URL, Redirect URLs, and Confirm Email toggle), physical mobile microphone/speaker voice testing, and external MCP GUI clients remain pending manual checks.
+- Order tracking uses deterministic timestamp simulation (no real GPS); dish substitution uses add-first compensating rollback rather than a single DB transaction.
+- Merge into `main` and Render/Vercel deployment await explicit approval.

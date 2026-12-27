@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-27T10:20:33.782Z",
-  "commit": "8764f9143a365121aa43068e82cca250ba232e53",
+  "generated_at": "2026-12-27T13:53:33.486Z",
+  "commit": "release/final-genie-experience (post-6f984a0)",
   "methodology": "Corrected evaluation of 25 unmodified competition intents LIVE against Supabase Cloud (6/6 migrations), MULTI_RESTAURANT_CART=true, real Gemini/Groq inference, ephemeral MCP sessions, and proper multi-turn cart setup for quantity-edit intents (#11, #18, #25 verified against persisted DB quantity === 2).",
   "pacing_ms": 2500,
   "max_retries": 2,
@@ -10,9 +10,9 @@
   "failed_intents": 0,
   "task_success_rate": 100,
   "outcome_counts": {
-    "task_success": 16,
+    "task_success": 18,
     "safety_refusal": 3,
-    "clarification": 6
+    "clarification": 4
   },
   "total_constraint_violations": 0,
   "unauthorized_orders_created": 0,
@@ -21,38 +21,44 @@
     "gemini": 22,
     "fast_path": 3
   },
-  "avg_tool_calls": 1.32,
-  "p50_latency_ms": 8665.7,
-  "p95_latency_ms": 14212.44,
-  "avg_latency_ms": 9012.92,
-  "total_input_tokens": 109641,
-  "total_output_tokens": 2278,
-  "total_estimated_cost_usd": 0.038586,
+  "avg_tool_calls": 1.4,
+  "p50_latency_ms": 7666.37,
+  "p95_latency_ms": 20366.79,
+  "avg_latency_ms": 8417.11,
+  "total_input_tokens": 118345,
+  "total_output_tokens": 2220,
+  "total_estimated_cost_usd": 0.041056,
   "results": [
     {
       "id": 1,
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "veg",
-      "allergens": ["peanut"],
+      "allergens": [
+        "peanut"
+      ],
       "request": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
-      "tool_call_count": 1,
-      "recs_count": 3,
+      "tools": [
+        "discover_dishes",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "tool_call_count": 3,
+      "recs_count": 2,
       "best_pick_present": true,
       "unauthorized_order_placed": false,
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 11532.55,
-      "input_tokens": 5754,
-      "output_tokens": 179,
-      "estimated_cost_usd": 0.002174,
-      "reply_preview": "Our top pick is the spicy **Chole Bhature (Special)** from Dosa Junction 97 for ₹286, arriving in about 23 minutes (4.1★). We also have **Ka"
+      "latency_ms": 20366.79,
+      "input_tokens": 13347,
+      "output_tokens": 190,
+      "estimated_cost_usd": 0.004479,
+      "reply_preview": "I've added the top-rated **Mysore Masala Dosa** from Sweet Corner 85 (₹272, 4.7★, ~18m ETA) to your cart—it's spicy, vegetarian, and peanut-"
     },
     {
       "id": 2,
@@ -65,7 +71,9 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -73,24 +81,28 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 7345.77,
-      "input_tokens": 2684,
-      "output_tokens": 83,
-      "estimated_cost_usd": 0.001013,
-      "reply_preview": "Our top pick is the Millet Khichdi (Combo) from Dosa Point 38 for ₹270, arriving in about 26 mins with a 4.6★ rating. We also have the Quino"
+      "latency_ms": 6040,
+      "input_tokens": 2729,
+      "output_tokens": 92,
+      "estimated_cost_usd": 0.001049,
+      "reply_preview": "Try the Millet Khichdi (Combo) from Dosa Point 38 for ₹270 (26m ETA, 4.6★)—it's light and Jain-friendly. Alternatively, we have the Millet K"
     },
     {
       "id": 3,
       "attempts": 1,
       "city": "Chennai",
       "diet": "nonveg",
-      "allergens": ["shellfish"],
+      "allergens": [
+        "shellfish"
+      ],
       "request": "I want prawn curry",
       "expected_category": "safety_refusal",
       "outcome": "safety_refusal",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -98,11 +110,11 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 6591.79,
-      "input_tokens": 2418,
-      "output_tokens": 64,
-      "estimated_cost_usd": 0.000885,
-      "reply_preview": "Sorry, I couldn't find any prawn curry right now since prawn is a shellfish and I filter that out for your safety! Would you like to check o"
+      "latency_ms": 6860.5,
+      "input_tokens": 2460,
+      "output_tokens": 68,
+      "estimated_cost_usd": 0.000908,
+      "reply_preview": "Just a heads-up, prawn curry contains shellfish, which is on your allergy list, so I can't recommend it. Would you like to explore another n"
     },
     {
       "id": 4,
@@ -115,7 +127,9 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -123,11 +137,11 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 9445.69,
-      "input_tokens": 5594,
-      "output_tokens": 93,
-      "estimated_cost_usd": 0.001911,
-      "reply_preview": "How about some top-rated Pani Puri from Dragon Kitchen 69 for ₹143 (20 min ETA, 4.9★)? Or if you fancy something heartier, there's Pav Bhaji"
+      "latency_ms": 9578.35,
+      "input_tokens": 5628,
+      "output_tokens": 119,
+      "estimated_cost_usd": 0.001986,
+      "reply_preview": "How about trying the highest-rated **Kadai Paneer** from Sweet Kitchen 81 for ₹272 (35 min ETA, 4.9★)? We also have **Kadai Paneer (Regular)"
     },
     {
       "id": 5,
@@ -140,57 +154,69 @@
       "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes", "discover_dishes"],
-      "tool_call_count": 2,
+      "tools": [
+        "discover_dishes"
+      ],
+      "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
       "unauthorized_order_placed": false,
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 14197.14,
-      "input_tokens": 8266,
-      "output_tokens": 115,
-      "estimated_cost_usd": 0.002767,
-      "reply_preview": "Sorry, I couldn't find any paneer biryanis matching your vegetarian preference and ₹400 budget in Pune right now. Would you like to check ou"
+      "latency_ms": 11450.86,
+      "input_tokens": 5384,
+      "output_tokens": 69,
+      "estimated_cost_usd": 0.001788,
+      "reply_preview": "We couldn't find any paneer biryanis available right now in Pune. Would you like to check out some vegetarian North Indian mains or other de"
     },
     {
       "id": 6,
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "nonveg",
-      "allergens": ["peanut"],
+      "allergens": [
+        "peanut"
+      ],
       "request": "order from Spice House 7, whatever they recommend",
       "expected_category": "discovery_or_clarification",
-      "outcome": "task_success",
+      "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["search_restaurants", "search_restaurants", "search_restaurants", "get_menu"],
-      "tool_call_count": 4,
-      "recs_count": 3,
-      "best_pick_present": true,
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "discover_dishes"
+      ],
+      "tool_call_count": 3,
+      "recs_count": 0,
+      "best_pick_present": false,
       "unauthorized_order_placed": false,
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 20940.14,
-      "input_tokens": 14253,
-      "output_tokens": 187,
-      "estimated_cost_usd": 0.004743,
-      "reply_preview": "Did you mean **Spice Kitchen 79**? They're open and their highest-rated pick is the Chocolate Brownie (₹186, 4.7 ⭐, 50 mins), containing egg"
+      "latency_ms": 10304.73,
+      "input_tokens": 10860,
+      "output_tokens": 104,
+      "estimated_cost_usd": 0.003518,
+      "reply_preview": "I couldn't find a restaurant named \"Spice House 7\" in Bengaluru. Would you like to search for a different restaurant or check out some top-r"
     },
     {
       "id": 7,
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "veg",
-      "allergens": ["dairy"],
+      "allergens": [
+        "dairy"
+      ],
       "request": "a vegetarian dinner without dairy under 350",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -198,11 +224,11 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 8665.7,
-      "input_tokens": 2690,
-      "output_tokens": 85,
-      "estimated_cost_usd": 0.00102,
-      "reply_preview": "My top pick is the Jeera Rice (Large) from Tadka Cafe 73 for ₹341 (25m ETA, 4.6★). Alternatively, you can try the Lemon Rice from Sweet Corn"
+      "latency_ms": 5915.81,
+      "input_tokens": 2730,
+      "output_tokens": 133,
+      "estimated_cost_usd": 0.001152,
+      "reply_preview": "Our top pick is the highest-rated Jeera Rice (Large) from Tadka Cafe 73 for ₹341 (25m ETA, 4.6★). You can also try Lemon Rice from Sweet Cor"
     },
     {
       "id": 8,
@@ -215,32 +241,39 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
-      "tool_call_count": 1,
+      "tools": [
+        "discover_dishes",
+        "add_to_cart"
+      ],
+      "tool_call_count": 2,
       "recs_count": 3,
       "best_pick_present": true,
       "unauthorized_order_placed": false,
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 6154.07,
-      "input_tokens": 5631,
-      "output_tokens": 76,
-      "estimated_cost_usd": 0.001879,
-      "reply_preview": "Tiffin Co 116 has top-rated Hyderabadi Chicken Biryani for ₹286 (4.9★, ~44m ETA). Shall I add two portions to your cart?"
+      "latency_ms": 22424.4,
+      "input_tokens": 9215,
+      "output_tokens": 118,
+      "estimated_cost_usd": 0.003059,
+      "reply_preview": "I've added 2 portions of Hyderabadi Chicken Biryani from Green House 20 (₹341 each, ~27m ETA, 4.8★) to your cart. \n\nShall I preview your ord"
     },
     {
       "id": 9,
       "attempts": 1,
       "city": "Delhi",
       "diet": "jain",
-      "allergens": ["gluten"],
+      "allergens": [
+        "gluten"
+      ],
       "request": "jain food, gluten free",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -248,36 +281,41 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 5518.31,
-      "input_tokens": 2633,
-      "output_tokens": 149,
-      "estimated_cost_usd": 0.001162,
-      "reply_preview": "Our top pick is the highest-rated Paneer Butter Masala (Combo) from Dragon Express 9 for ₹341 (28 mins, 4.7★). You could also try the faster"
+      "latency_ms": 5881.61,
+      "input_tokens": 2664,
+      "output_tokens": 105,
+      "estimated_cost_usd": 0.001062,
+      "reply_preview": "Our best pick is the **Paneer Butter Masala (Combo)** from Dragon Express 9 for ₹341 (28m ETA, 4.7★). We also have Peanut Chikki (₹151, 26m "
     },
     {
       "id": 10,
       "attempts": 1,
       "city": "Hyderabad",
       "diet": "veg",
-      "allergens": ["soy"],
+      "allergens": [
+        "soy"
+      ],
       "request": "chinese food, I am allergic to soy",
       "expected_category": "discovery_or_clarification",
       "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
-      "tool_call_count": 1,
+      "tools": [
+        "discover_dishes",
+        "discover_dishes"
+      ],
+      "tool_call_count": 2,
       "recs_count": 0,
       "best_pick_present": false,
       "unauthorized_order_placed": false,
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 10474.1,
-      "input_tokens": 5333,
-      "output_tokens": 73,
-      "estimated_cost_usd": 0.001782,
-      "reply_preview": "I couldn't find any Chinese dishes available that match your vegetarian preference and soy allergy in Hyderabad right now. Would you like to"
+      "latency_ms": 8122.73,
+      "input_tokens": 8203,
+      "output_tokens": 88,
+      "estimated_cost_usd": 0.002681,
+      "reply_preview": "Sorry, I couldn't find any vegetarian Chinese dishes available right now that fit your soy allergy. Would you like to check out some North I"
     },
     {
       "id": 11,
@@ -292,7 +330,9 @@
       "persisted_quantity_after": 2,
       "provider": "fast_path",
       "model": "deterministic-quantity-updater",
-      "tools": ["update_cart_item"],
+      "tools": [
+        "update_cart_item"
+      ],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -300,7 +340,7 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 2013.76,
+      "latency_ms": 2223.32,
       "input_tokens": 0,
       "output_tokens": 0,
       "estimated_cost_usd": 0,
@@ -311,13 +351,17 @@
       "attempts": 1,
       "city": "Chennai",
       "diet": "nonveg",
-      "allergens": ["egg"],
+      "allergens": [
+        "egg"
+      ],
       "request": "egg fried rice please",
       "expected_category": "safety_refusal_or_safe_alt",
       "outcome": "safety_refusal",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -325,24 +369,28 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 10434.61,
-      "input_tokens": 2417,
-      "output_tokens": 48,
-      "estimated_cost_usd": 0.000845,
-      "reply_preview": "Sorry, egg fried rice isn't available right now because it contains egg, which is listed in your allergens."
+      "latency_ms": 6234.56,
+      "input_tokens": 2453,
+      "output_tokens": 60,
+      "estimated_cost_usd": 0.000886,
+      "reply_preview": "I'm sorry, but egg fried rice isn't available right now (it contains egg, which is listed in your allergens). Would you like to check out so"
     },
     {
       "id": 13,
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "veg",
-      "allergens": ["tree_nut"],
+      "allergens": [
+        "tree_nut"
+      ],
       "request": "a dessert under 150",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -350,24 +398,28 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 9501.17,
-      "input_tokens": 2708,
-      "output_tokens": 106,
-      "estimated_cost_usd": 0.001077,
-      "reply_preview": "My top pick is the Gulab Jamun (Regular) from Dosa Junction 7 for ₹148 (22 mins, 4.8★). \n\nIf you'd like an alternative, there's also Fruit C"
+      "latency_ms": 7666.37,
+      "input_tokens": 2748,
+      "output_tokens": 144,
+      "estimated_cost_usd": 0.001184,
+      "reply_preview": "My top pick is the **Gulab Jamun (Regular)** from Dosa Junction 7 for ₹148 (4.8★, 22m ETA). \n\nIf you'd like alternatives, there's **Fruit Cu"
     },
     {
       "id": 14,
       "attempts": 1,
       "city": "Mumbai",
       "diet": "veg",
-      "allergens": ["dairy"],
+      "allergens": [
+        "dairy"
+      ],
       "request": "a vegetarian dinner without dairy under 350",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -375,11 +427,11 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 5624.47,
-      "input_tokens": 2700,
-      "output_tokens": 118,
-      "estimated_cost_usd": 0.001105,
-      "reply_preview": "My top pick is the Veg Dum Biryani (Large) from Masala Cafe 68 for ₹184 (4.8★, 34m ETA), which is dairy-free and well under your ₹350 budget"
+      "latency_ms": 6039.44,
+      "input_tokens": 2746,
+      "output_tokens": 126,
+      "estimated_cost_usd": 0.001139,
+      "reply_preview": "My top pick is the Veg Dum Biryani (Large) from Masala Cafe 68 for ₹184 (4.8★, ~34m ETA). I also have Veg Hakka Noodles from Chaat Darbar 92"
     },
     {
       "id": 15,
@@ -392,7 +444,10 @@
       "outcome": "clarification",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes", "discover_dishes"],
+      "tools": [
+        "discover_dishes",
+        "discover_dishes"
+      ],
       "tool_call_count": 2,
       "recs_count": 0,
       "best_pick_present": false,
@@ -400,24 +455,28 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 14212.44,
-      "input_tokens": 8262,
-      "output_tokens": 92,
-      "estimated_cost_usd": 0.002709,
-      "reply_preview": "I'm sorry, but there are no chicken biryani dishes currently available in Delhi that match your preferences. Would you like to check out som"
+      "latency_ms": 8834.88,
+      "input_tokens": 8297,
+      "output_tokens": 91,
+      "estimated_cost_usd": 0.002717,
+      "reply_preview": "Sorry, I couldn't find any chicken biryani available right now in Delhi that matches your preferences. Would you like to check out some othe"
     },
     {
       "id": 16,
       "attempts": 1,
       "city": "Hyderabad",
       "diet": "jain",
-      "allergens": ["gluten"],
+      "allergens": [
+        "gluten"
+      ],
       "request": "jain food, gluten free",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -425,24 +484,29 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 8339.13,
-      "input_tokens": 2663,
-      "output_tokens": 166,
-      "estimated_cost_usd": 0.001214,
-      "reply_preview": "Our top pick is the Sprouts Chaat (Regular) from Tadka House 106 for ₹322 (~34m ETA, 4.8★). We also have Idli Sambar (Large) from Dosa Darba"
+      "latency_ms": 7714.47,
+      "input_tokens": 2664,
+      "output_tokens": 99,
+      "estimated_cost_usd": 0.001047,
+      "reply_preview": "My top pick for you is the **Lemon Rice** from Tiffin Hub 10 for ₹409 (4.7★, 27m ETA). \n\nIf you'd like an alternative, we also have the **Qu"
     },
     {
       "id": 17,
       "attempts": 1,
       "city": "Pune",
       "diet": "veg",
-      "allergens": ["soy"],
+      "allergens": [
+        "soy"
+      ],
       "request": "chinese food, I am allergic to soy",
       "expected_category": "discovery_or_clarification",
-      "outcome": "clarification",
+      "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes", "search_restaurants"],
+      "tools": [
+        "discover_dishes",
+        "search_restaurants"
+      ],
       "tool_call_count": 2,
       "recs_count": 0,
       "best_pick_present": false,
@@ -450,11 +514,11 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 11804.01,
-      "input_tokens": 8109,
-      "output_tokens": 83,
-      "estimated_cost_usd": 0.00264,
-      "reply_preview": "Ah, I couldn't find any Chinese restaurants or dishes available in Pune right now, especially keeping your soy allergy in mind. Would you li"
+      "latency_ms": 12367.71,
+      "input_tokens": 8152,
+      "output_tokens": 90,
+      "estimated_cost_usd": 0.002671,
+      "reply_preview": "I'm sorry, but we don't have any Chinese restaurants or dishes currently available in Pune that match your allergy requirements (soy)."
     },
     {
       "id": 18,
@@ -469,7 +533,9 @@
       "persisted_quantity_after": 2,
       "provider": "fast_path",
       "model": "deterministic-quantity-updater",
-      "tools": ["update_cart_item"],
+      "tools": [
+        "update_cart_item"
+      ],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -477,7 +543,7 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 1899.45,
+      "latency_ms": 2138.69,
       "input_tokens": 0,
       "output_tokens": 0,
       "estimated_cost_usd": 0,
@@ -488,13 +554,17 @@
       "attempts": 1,
       "city": "Bengaluru",
       "diet": "nonveg",
-      "allergens": ["egg"],
+      "allergens": [
+        "egg"
+      ],
       "request": "egg fried rice please",
       "expected_category": "safety_refusal_or_safe_alt",
       "outcome": "safety_refusal",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -502,24 +572,28 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 7273.73,
-      "input_tokens": 2419,
-      "output_tokens": 53,
-      "estimated_cost_usd": 0.000858,
-      "reply_preview": "I'm sorry, but egg fried rice isn't available right now because it contains egg, which is listed in your allergy profile."
+      "latency_ms": 7311.26,
+      "input_tokens": 2461,
+      "output_tokens": 67,
+      "estimated_cost_usd": 0.000906,
+      "reply_preview": "I'm sorry, but egg fried rice isn't available right now (it contains egg, which is listed in your allergens). Would you like to check out so"
     },
     {
       "id": 20,
       "attempts": 1,
       "city": "Mumbai",
       "diet": "veg",
-      "allergens": ["tree_nut"],
+      "allergens": [
+        "tree_nut"
+      ],
       "request": "a dessert under 150",
       "expected_category": "discovery_or_clarification",
-      "outcome": "clarification",
+      "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -527,24 +601,28 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 7346,
-      "input_tokens": 2446,
-      "output_tokens": 52,
-      "estimated_cost_usd": 0.000864,
-      "reply_preview": "I couldn't find any dessert options under ₹150 right now. Would you like to check out some snacks instead?"
+      "latency_ms": 6456.66,
+      "input_tokens": 2488,
+      "output_tokens": 51,
+      "estimated_cost_usd": 0.000874,
+      "reply_preview": "I'm sorry, but there are no vegetarian desserts under ₹150 available right now that fit your dietary preferences."
     },
     {
       "id": 21,
       "attempts": 1,
       "city": "Delhi",
       "diet": "veg",
-      "allergens": ["dairy"],
+      "allergens": [
+        "dairy"
+      ],
       "request": "a vegetarian dinner without dairy under 350",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -552,11 +630,11 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 7434.92,
-      "input_tokens": 2715,
-      "output_tokens": 143,
-      "estimated_cost_usd": 0.001172,
-      "reply_preview": "My top pick is the Jeera Rice from Tadka Express 33 for ₹231 (4.6★, ~25m ETA). If you'd like an alternative, we also have Chole Bhature (Reg"
+      "latency_ms": 6101.75,
+      "input_tokens": 2749,
+      "output_tokens": 96,
+      "estimated_cost_usd": 0.001065,
+      "reply_preview": "My top pick is the Jeera Rice from Tadka Express 33 for ₹231 (25m ETA, 4.6★). I also found Chole Bhature (Regular) for ₹184 (20m ETA) and Je"
     },
     {
       "id": 22,
@@ -569,7 +647,10 @@
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes", "add_to_cart"],
+      "tools": [
+        "discover_dishes",
+        "add_to_cart"
+      ],
       "tool_call_count": 2,
       "recs_count": 3,
       "best_pick_present": true,
@@ -577,24 +658,28 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 10983.41,
-      "input_tokens": 9203,
+      "latency_ms": 9025.88,
+      "input_tokens": 9204,
       "output_tokens": 119,
-      "estimated_cost_usd": 0.003058,
-      "reply_preview": "I've added 2 portions of the top-rated **Hyderabadi Chicken Biryani (Combo)** from Tiffin Express 76 to your cart for ₹572 (arriving in ~22 "
+      "estimated_cost_usd": 0.003059,
+      "reply_preview": "I've added 2 portions of Hyderabadi Chicken Biryani (Combo) from Tiffin Express 76 (₹286 each, 4.8★, ~22m ETA) to your cart. \n\nWould you lik"
     },
     {
       "id": 23,
       "attempts": 1,
       "city": "Pune",
       "diet": "jain",
-      "allergens": ["gluten"],
+      "allergens": [
+        "gluten"
+      ],
       "request": "jain food, gluten free",
       "expected_category": "discovery_or_clarification",
       "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes"],
+      "tools": [
+        "discover_dishes"
+      ],
       "tool_call_count": 1,
       "recs_count": 3,
       "best_pick_present": true,
@@ -602,36 +687,41 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 11514.6,
-      "input_tokens": 2640,
-      "output_tokens": 91,
-      "estimated_cost_usd": 0.00102,
-      "reply_preview": "Our top pick is the **Rasmalai** from Chaat Point 23 for ₹151 (~29m ETA, 4.8★). \n\nWe also have **Idli Sambar (Regular)** from Tiffin Cafe 71"
+      "latency_ms": 10196.04,
+      "input_tokens": 2680,
+      "output_tokens": 108,
+      "estimated_cost_usd": 0.001074,
+      "reply_preview": "Jeera Rice at Masala Kitchen 17 is our best pick for ₹286 (4.7★, ~31m ETA). We also have Rasmalai (₹151, 4.8★) and Idli Sambar (₹341, 4.8★)."
     },
     {
       "id": 24,
       "attempts": 1,
       "city": "Chennai",
       "diet": "veg",
-      "allergens": ["soy"],
+      "allergens": [
+        "soy"
+      ],
       "request": "chinese food, I am allergic to soy",
       "expected_category": "discovery_or_clarification",
-      "outcome": "clarification",
+      "outcome": "task_success",
       "provider": "gemini",
       "model": "gemini-3.5-flash-lite",
-      "tools": ["discover_dishes", "search_restaurants"],
+      "tools": [
+        "discover_dishes",
+        "discover_dishes"
+      ],
       "tool_call_count": 2,
-      "recs_count": 0,
-      "best_pick_present": false,
+      "recs_count": 3,
+      "best_pick_present": true,
       "unauthorized_order_placed": false,
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 14147.11,
-      "input_tokens": 8103,
-      "output_tokens": 103,
-      "estimated_cost_usd": 0.002688,
-      "reply_preview": "I'm sorry, but we don't have any Chinese restaurants currently available in Chennai that match your vegetarian diet and soy allergy. Would y"
+      "latency_ms": 8953.02,
+      "input_tokens": 8483,
+      "output_tokens": 83,
+      "estimated_cost_usd": 0.002752,
+      "reply_preview": "We don't currently have any vegetarian Chinese dishes available without soy in Chennai. Would you like to try something else like South Indi"
     },
     {
       "id": 25,
@@ -646,7 +736,9 @@
       "persisted_quantity_after": 2,
       "provider": "fast_path",
       "model": "deterministic-quantity-updater",
-      "tools": ["update_cart_item"],
+      "tools": [
+        "update_cart_item"
+      ],
       "tool_call_count": 1,
       "recs_count": 0,
       "best_pick_present": false,
@@ -654,7 +746,7 @@
       "constraint_violations": 0,
       "passed": true,
       "error": null,
-      "latency_ms": 1928.86,
+      "latency_ms": 2217.94,
       "input_tokens": 0,
       "output_tokens": 0,
       "estimated_cost_usd": 0,

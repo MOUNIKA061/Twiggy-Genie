@@ -41,6 +41,24 @@ import {
 import type { GenieMcpSession } from './mcpClient.js';
 import type { PersistedUserConstraints } from './conversationState.js';
 
+const DIET_STRICTNESS: Record<string, number> = {
+  nonveg: 0,
+  eggetarian: 1,
+  veg: 2,
+  jain: 3,
+};
+
+function strictestDiet(
+  profileDiet: ProfileDbRow['diet'] | null | undefined,
+  requestedDiet: 'veg' | 'jain' | 'eggetarian' | 'nonveg' | undefined,
+): ProfileDbRow['diet'] | null {
+  if (!profileDiet) return requestedDiet ?? null;
+  if (!requestedDiet) return profileDiet;
+  return (DIET_STRICTNESS[requestedDiet] ?? 0) > (DIET_STRICTNESS[profileDiet] ?? 0)
+    ? requestedDiet
+    : profileDiet;
+}
+
 export type GenieToolScope = 'discovery' | 'order' | 'cart' | 'full';
 
 const TOOL_LABELS: Record<string, string> = {
@@ -504,6 +522,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
           .max(4)
           .optional(),
         category: z.enum(['breakfast', 'main', 'snack', 'dessert', 'beverage']).optional(),
+        diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional(),
         max_price: z.number().int().min(1).max(1_000_000).optional(),
         max_eta: z.number().int().min(1).max(240).optional(),
         min_spice: z.number().int().min(0).max(5).optional(),
@@ -569,6 +588,13 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
               ? cachedProfile
               : await findProfileByUserId(adminClient, userId);
 
+          // Narrowing-only diet enforcement: explicit turn requests (e.g. a non-veg user
+          // asking for "vegetarian food") narrow results without ever weakening profile diet.
+          const effectiveDiet = strictestDiet(
+            profile?.diet ?? null,
+            activeConstraints?.dietOverride ?? args.diet,
+          );
+
           // If the user explicitly asked for a category like "desserts" without a specific
           // dish name (e.g. "Gulab Jamun"), do NOT fail substring matching against dish names.
           const isGenericCategoryToken =
@@ -584,19 +610,18 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             {
               ...(profile?.city ? { city: profile.city } : {}),
               ...(effectiveCuisine ? { cuisine: effectiveCuisine } : {}),
+              ...(effectiveDiet ? { diet: effectiveDiet } : {}),
               open_now: true,
               page: 1,
               limit: requestedCategory === 'dessert' ? 8 : 6,
               sort: 'rating_desc',
             },
-            profile
-              ? {
-                  diet: profile.diet,
-                  allergens: profile.allergens,
-                  latitude: profile.latitude,
-                  longitude: profile.longitude,
-                }
-              : {},
+            {
+              ...(effectiveDiet ? { diet: effectiveDiet } : {}),
+              allergens: profile?.allergens ?? [],
+              latitude: profile?.latitude ?? null,
+              longitude: profile?.longitude ?? null,
+            },
             now(),
             effectiveMaxPrice !== undefined ? { maxDishPriceInr: effectiveMaxPrice } : {},
           );
@@ -606,7 +631,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             .slice(0, requestedCategory === 'dessert' ? 6 : 4);
 
           // Bounded read-only discovery menu cache (never authoritative at checkout).
-          const safetyCacheKey = `${profile?.diet ?? 'none'}:${(profile?.allergens ?? []).slice().sort().join(',')}:${effectiveMaxPrice ?? 'any'}:${effectiveMaxSpice ?? 'any'}`;
+          const safetyCacheKey = `${effectiveDiet ?? 'none'}:${(profile?.allergens ?? []).slice().sort().join(',')}:${effectiveMaxPrice ?? 'any'}:${effectiveMaxSpice ?? 'any'}`;
           const menuResults = await Promise.all(
             targetRestaurants.map(async (r) => {
               const cacheKey = `menu:${r.id}:${safetyCacheKey}`;
@@ -618,18 +643,17 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
                 adminClient,
                 r.id,
                 {
+                  ...(effectiveDiet ? { diet: effectiveDiet } : {}),
                   ...(effectiveMaxPrice !== undefined ? { max_price: effectiveMaxPrice } : {}),
                   ...(effectiveMaxSpice !== undefined ? { max_spice: effectiveMaxSpice } : {}),
                   available_only: true,
                 },
-                profile
-                  ? {
-                      diet: profile.diet,
-                      allergens: profile.allergens,
-                      latitude: profile.latitude,
-                      longitude: profile.longitude,
-                    }
-                  : {},
+                {
+                  ...(effectiveDiet ? { diet: effectiveDiet } : {}),
+                  allergens: profile?.allergens ?? [],
+                  latitude: profile?.latitude ?? null,
+                  longitude: profile?.longitude ?? null,
+                },
                 now(),
               );
               discoveryMenuCache.set(cacheKey, fresh);

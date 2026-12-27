@@ -3,6 +3,7 @@ import { createGroq } from '@ai-sdk/groq';
 import type { LanguageModel } from 'ai';
 import { isGeminiConfigured, isGroqConfigured, type EnvConfig } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
+import { FAILOVER_ELIGIBLE_ERROR_CODES } from './errors.js';
 
 export type AiProviderId = 'gemini' | 'groq';
 
@@ -100,22 +101,11 @@ export function resolveOrderedAiProviders(
   return healthy.length > 0 ? healthy : configured;
 }
 
-const FAILOVER_ELIGIBLE_CODES = new Set([
-  // Credentials are scoped to one provider. A misconfigured primary must not
-  // prevent a separately configured fallback from serving a read-only turn.
-  'AI_AUTH_INVALID',
-  'AI_RATE_LIMITED',
-  'AI_QUOTA_EXCEEDED',
-  'AI_TIMEOUT',
-  'AI_PROVIDER_ERROR',
-  'AI_MODEL_UNAVAILABLE',
-]);
-
 /**
- * Strictly limits failover to transient/provider failures — NEVER triggers
+ * Strictly limits failover to provider failures — NEVER triggers
  * failover for business guardrails, auth/ownership errors, invalid confirmations,
  * dietary/allergen conflicts, or user cancellation.
  */
 export function isFailoverEligibleErrorCode(code: string): boolean {
-  return FAILOVER_ELIGIBLE_CODES.has(code);
+  return FAILOVER_ELIGIBLE_ERROR_CODES.has(code);
 }

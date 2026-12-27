@@ -1532,6 +1532,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
           if (
             !retriedOnce &&
+            classified.retryable &&
             classified.code === 'AI_RATE_LIMITED' &&
             retryAfterMs !== null &&
             retryAfterMs > 0 &&
@@ -1546,11 +1547,12 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
           const canFailover =
             i + 1 < providers.length &&
+            classified.failoverEligible &&
             isFailoverEligibleErrorCode(classified.code) &&
             !toolState.hasMutatedState &&
             !chunkEmitted;
 
-          if (isFailoverEligibleErrorCode(classified.code)) {
+          if (classified.failoverEligible && isFailoverEligibleErrorCode(classified.code)) {
             markProviderCooldown(
               candidate.provider,
               retryAfterMs
