@@ -4,6 +4,10 @@ Competition-grade, safety-first AI-powered food ordering platform built as a Typ
 
 Production uses [Vercel](https://twiggy-genie-omega-puce.vercel.app) and [Render](https://twiggy-genie-8o5o.onrender.com). The [public MCP endpoint](https://twiggy-genie-8o5o.onrender.com/mcp) uses Streamable HTTP with a per-user bearer token. Orders and delivery tracking are simulated.
 
+**December 27 acceptance audit.** Application commit `4cba4f2` passed 205 automated tests, CI, database validation, Docker validation, 40 offline fixtures and the 15-scenario live MCP simulation. The final after-hours, 25-intent live run recorded **13 expected outcomes** with six completed tasks, five supported safety refusals and two clarifications. Ten no-match cases require review and two quantity requests failed the empty-cart clarification rubric. No checked safety violation, unauthorized order or duplicate order was observed. The fixed-fixture challenge passed 12/12 on `e6e805e` during operating hours. Its final-SHA rerun was blocked by closed fixture restaurants.
+
+See the [acceptance metrics and evidence scope](docs/EVALUATION_REPORT.md#december-27-acceptance-audit) before comparing runs. The candidate is separate from production and the target database still lacks the soft-preferences migration. Physical voice and real inbox delivery remain open.
+
 > **Acceptance audit baseline:** the clean profile/catalogue candidate at `13f3bd2` passed 200 automated tests, dataset validation and all three GitHub Actions checks for that SHA. A live run from that build scored 25/25 under the previous grader, counting 17 completed tasks, two expected refusals and six responses classified as clarifications. The previous grader accepted any nonempty answer in some cases. Its headline score should be read as historical harness output.
 >
 > **Stricter acceptance rerun at `8c6f302`:** 202 automated tests passed. The live 25-intent run recorded 14 completed tasks, four expected refusals, two incorrect responses and five cases requiring review, with zero observed recommendation or unauthorized-order violations in the checked signals. The MCP simulation caught a grouped checkout response regression that the test double had missed. The subsequent source patch fixes the missing database field selection and verifies that persisted order history retains the group ID.
@@ -98,7 +102,7 @@ npm run dev:web
 **Reproducible evaluation & verification scripts:**
 
 - `node scripts/eval-mcp-15.mjs` — 15-scenario live Streamable HTTP `/mcp` hidden-test simulation (dynamic open restaurants)
-- `node scripts/eval-live-25-excellence.mjs` — corrected live 25-intent evaluation (`docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json`)
+- `node scripts/eval-live-25-excellence.mjs` — live 25-intent evaluation. Build the application first and point the runner at the matching server. It writes `docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json` and uses disposable accounts.
 - `node scripts/eval-challenge-suite.mjs` — 12-scenario live challenge suite (`docs/CHALLENGE_SUITE_RESULTS.json`)
 - `npx tsx scripts/eval-phase8.ts` — 40/40 deterministic ranking & guardrail evaluation (`docs/EVALUATION_RESULTS.json`)
 

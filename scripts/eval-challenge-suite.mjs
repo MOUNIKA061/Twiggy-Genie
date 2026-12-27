@@ -25,6 +25,26 @@ const anon = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISH
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+// The substitution, checkout and quantity cases share fixed Bengaluru dishes.
+// Check their setup before provisioning a test account or grading empty-cart fallout.
+const requiredRestaurants = ['R001', 'R025'];
+const fixtureAvailability = await Promise.all(
+  requiredRestaurants.map(async (id) => {
+    const response = await fetch(`${BASE}/api/restaurants/${id}`);
+    const result = await response.json();
+    if (!response.ok || typeof result.data?.currently_open !== 'boolean') {
+      throw new Error(`Cannot verify challenge fixture restaurant ${id}`);
+    }
+    return { id, open: result.data.currently_open };
+  }),
+);
+const closedFixtures = fixtureAvailability.filter((fixture) => !fixture.open);
+if (closedFixtures.length > 0) {
+  throw new Error(
+    `Challenge not run: fixed fixture restaurant(s) ${closedFixtures.map((fixture) => fixture.id).join(', ')} are closed. Run during their published opening hours in IST.`,
+  );
+}
+
 async function chat(jwt, message, conversationId) {
   const t0 = performance.now();
   const res = await fetch(`${BASE}/api/chat`, {
