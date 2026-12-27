@@ -100,7 +100,7 @@ Executed via `scripts/eval-phase8.ts` (`120` restaurants, `3,000` dishes). Machi
 
 ## 5. Pre-Migration Backup & Cloud Database Verification
 
-- **Logical backup created & verified outside repo** (`C:\Users\mouni\.twiggy-backups\pre-migration-6-20261227`): all 11 tables exported via paginated `service_role` JSON with exact row-count match + SHA-256 checksums (`RESTORE_NOTES.md` documents limitations: DDL tracked in `supabase/migrations/`, `auth.users` managed by Supabase Auth, verified export rather than tested restore).
+- **Logical backup created & verified outside repo** (stored securely outside version control): all 11 tables exported via paginated `service_role` JSON with exact row-count match + SHA-256 checksums (limitations: DDL tracked in `supabase/migrations/`, `auth.users` managed by Supabase Auth, verified export rather than tested restore).
 - **Migration 6 applied:** `20261226200000_multi_restaurant_checkout.sql` — all **6/6** migrations applied on remote, all **12** tables exist, baseline counts unchanged, `orders.checkout_group_id` verified, and `anon` `place_multi_order_atomic` blocked with **`42501`**.
 
 ---

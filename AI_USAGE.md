@@ -12,7 +12,7 @@ Codex inspected the source and deployment-facing contracts, added focused regres
 
 - Workspace and toolchain inspection (`Node v22.19.0`, `npm 10.9.3`, `Git 2.53.0`).
 - Verification of npm package compatibility and peer dependencies (notably pinning `typescript@5.9.3` to satisfy `typescript-eslint@8.77.0` and `@types/node@22.20.8` to match Node 22).
-- Inspection of the supplied Twiggy dataset (`data/` copied unchanged from `D:\1797832421911-twiggy_genie_v1\twiggy_genie_v1`).
+- Inspection of the supplied Twiggy dataset under `data/` (copied unchanged from the competition archive).
 - Scaffolding of the npm workspaces monorepo (`@twiggy/shared`, `@twiggy/server`, `@twiggy/web`).
 - Implementation of the Express 5 backend foundation (`/health`, `/ready`, `/api/v1/status`, Zod env validation, Helmet, CORS, rate limiting, request IDs, Pino redaction, centralized error handler, graceful shutdown).
 - Implementation of the React 19 + Vite 8 + Tailwind v4 frontend shell with live backend connectivity diagnostics and honest placeholder routes.
@@ -259,7 +259,7 @@ Codex inspected the source and deployment-facing contracts, added focused regres
 
 - Fixed GitHub Actions pgTAP failures (`col_is_null`, dynamic `rowsecurity = false = 0`, `tables_are` 12 tables, `policies_are` `checkout_groups_select_own`) on `main` (`0022cc1`) and merged behavioral `place_multi_order_atomic` assertions (2- & 3-restaurant checkout, combined total, historical price preservation) on `release/final-integration` (`8e40740`, `70` planned assertions — all 3 CI workflows green).
 - Completed MCP multi-restaurant support (`add_to_cart`, `view_cart`, `preview_order`, `place_order`), multi-restaurant canonical snapshot hash & max ETA, `classifyToolScope` fix for `"order 10 paneer biryanis"`, multi-order fast-path summaries, `vitest.config.ts` worker cap (`maxWorkers: CI ? 2 : 4`), feature-flag rollback safety test, `docs/DEPLOYMENT.md`, and `docs/TECHNICAL_WALKTHROUGH.md`.
-- Created and checksum-verified a paginated JSON logical backup of all 11 tables outside the Git repo (`C:\Users\mouni\.twiggy-backups\pre-migration-6-20261227`), applied Migration 6 (`20261226200000_multi_restaurant_checkout.sql`) to Supabase Cloud (`hidsitsmmiknfbzcxted`), verified all 12 tables, unchanged counts, and `anon` RPC denial (`42501`).
+- Created and checksum-verified a paginated JSON logical backup of all 11 tables outside the Git repository, applied Migration 6 (`20261226200000_multi_restaurant_checkout.sql`) to Supabase Cloud (`hidsitsmmiknfbzcxted`), verified all 12 tables, unchanged counts, and `anon` RPC denial (`42501`).
 - Verified live single-restaurant (`MULTI_RESTAURANT_CART=false`) and multi-restaurant (`MULTI_RESTAURANT_CART=true`) cloud checkouts (2-rest concurrent `[201, 409]`, 3-rest combined budget `422`, 3-rest atomic checkout, independent cancel `1 CANCELLED / 2 PLACED`, duplicate `409`) plus live `/mcp` 8-tool discovery and 2-restaurant cart.
 - Saved reproducible `scripts/eval-live-25.mjs` and executed paced 25-intent live evaluation (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`): **`24/25` (`96.0%`), `0` violations, `0` unauthorized/duplicate orders, `p50=10,703 ms`, `p95=26,437 ms`, `$0.056381` est. cost** (`#5` fixed; `#17` hit `AI_TIMEOUT`).
 
@@ -267,7 +267,7 @@ Codex inspected the source and deployment-facing contracts, added focused regres
 
 - Physical Chrome/Edge microphone/speaker testing and external MCP GUI clients (Claude Desktop, Cursor, ChatGPT) remain manual pending checks.
 - Intent `#17` timed out at `61,825 ms` (`AI_TIMEOUT`, `0` violations) during late-night evaluation.
-- Final merge into `main` and Railway/Vercel production deployment await explicit release approval.
+- Final merge into `main` and Render/Vercel production deployment awaited explicit release approval.
 
 ## Final Auth Hardening, Provider-Failover Refinement & Diet-Narrowing Fix (2026-12-27)
 
@@ -282,4 +282,22 @@ Codex inspected the source and deployment-facing contracts, added focused regres
 
 - Real inbox email verification click-through (pending manual Supabase Cloud Dashboard Site URL, Redirect URLs, and Confirm Email toggle), physical mobile microphone/speaker voice testing, and external MCP GUI clients remain pending manual checks.
 - Order tracking uses deterministic timestamp simulation (no real GPS); dish substitution uses add-first compensating rollback rather than a single DB transaction.
-- Merge into `main` and Render/Vercel deployment await explicit approval.
+- Merge into `main` and Render/Vercel deployment awaited explicit approval.
+
+## Development-Time AI Assistance vs. Runtime AI Architecture
+
+- **Development-time assistance:** AI coding assistants were used during planning, TypeScript/React/Express/SQL generation and refactoring, debugging, test authoring, and documentation drafting. Every change was reviewed against repository files and verified through automated tests (`40/40` files, `205/205` tests), GitHub Actions (`CI`, `Docker Validation`, `Database Validation`), and live checks against Supabase Cloud, Render, and Vercel.
+- **Runtime AI architecture:** In production, Twiggy Genie invokes Google Gemini (`gemini-3.5-flash-lite`) via `@ai-sdk/google` with optional Groq failover (`openai/gpt-oss-20b`) via `@ai-sdk/groq` through the Vercel AI SDK. Safety enforcement (allergens, diet, opening hours, budgets, confirmation expiry, high-value approvals, ownership) runs deterministically in TypeScript and PostgreSQL rather than in LLM prompts.
+
+## Final Integration, Migration 7 & Submission Documentation Pass (2026-12-27 to 2026-12-28)
+
+### Task Performed
+
+- Merged `release/final-profile-catalogue` (`9758662`) into `main` (`c1dab69`, `40/40` files, `205/205` tests, all 3 GitHub Actions workflows green).
+- Applied approved Migration 7 (`20261227203000_profile_preferences.sql`) to Supabase Cloud (`hidsitsmmiknfbzcxted`) and ran `11/11` live production checks verifying preference persistence, PostgreSQL RLS isolation, all 8 MCP tools with typed `outputSchema`, atomic checkout, duplicate confirmation blocking, and cancellation.
+- Updated `README.md`, `ARCHITECTURE.md` (10 Mermaid diagrams + 12-table SQL schema + trade-offs), `docs/MCP_SETUP.md`, `docs/GENIE_ARCHITECTURE.md`, and `AI_USAGE.md`, and archived the publicly accessible Engineering Design Document PDF at `docs/Twiggy_Genie_Engineering_Design.pdf`.
+
+### Known Limitations
+
+- The after-hours 25-intent live evaluation on `4cba4f2` recorded `13/25` expected outcomes (`10` no-match cases requiring review, `2` empty-cart quantity clarifications); preserved honestly in `README.md` and `docs/EVALUATION_REPORT.md`.
+- Physical mobile voice acceptance, real inbox email click-through, and third-party MCP GUI clients remain manual checks.
