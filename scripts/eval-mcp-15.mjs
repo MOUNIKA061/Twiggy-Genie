@@ -257,8 +257,16 @@ try {
   record(
     4,
     'Successful end-to-end MCP order flow',
-    !search.isError && !vc.isError && !placed.isError && tracked.json?.status === 'PLACED',
-    `rest=${primaryRest.id} dish=${safeDish.id} status=${tracked.json?.status ?? 'ERR'}`,
+    !search.isError &&
+      !vc.isError &&
+      !placed.isError &&
+      !tracked.isError &&
+      Boolean(placed.json?.order_id) &&
+      tracked.json?.order_id === placed.json.order_id &&
+      ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(
+        tracked.json.status,
+      ),
+    `rest=${primaryRest.id} dish=${safeDish.id} status=${tracked.json?.status ?? 'ERR'} placeError=${placed.json?.error ?? 'none'} trackError=${tracked.json?.error ?? 'none'}`,
   );
 
   // 5. Cross-user access rejection
@@ -283,8 +291,13 @@ try {
   record(
     5,
     'Cross-user order & confirmation access rejected',
-    bTrack.isError && bCancel.isError && bPlace.isError,
-    `trackErr=${bTrack.isError} cancelErr=${bCancel.isError} placeErr=${bPlace.isError}`,
+    bTrack.isError &&
+      bTrack.json?.error === 'ORDER_NOT_FOUND' &&
+      bCancel.isError &&
+      bCancel.json?.error === 'ORDER_NOT_FOUND' &&
+      bPlace.isError &&
+      bPlace.json?.error === 'CONFIRMATION_INVALID',
+    `track=${bTrack.json?.error ?? 'none'} cancel=${bCancel.json?.error ?? 'none'} place=${bPlace.json?.error ?? 'none'}`,
   );
 
   // 6. Duplicate confirmation rejection
@@ -294,7 +307,12 @@ try {
       arguments: { confirmation_id: prev.json.confirmation_id },
     }),
   );
-  record(6, 'Duplicate confirmation rejected', dup.isError, dup.text.slice(0, 80));
+  record(
+    6,
+    'Duplicate confirmation rejected',
+    dup.isError && dup.json?.error === 'CONFIRMATION_USED',
+    dup.json?.error ?? 'none',
+  );
 
   // Cancel test order cleanly
   await userA.client.callTool({

@@ -50,7 +50,7 @@ import {
   parseSpokenNumber,
 } from './conversationState.js';
 import { classifyAiProviderError, extractRetryAfterMs } from './errors.js';
-import { resolveMealContext } from './mealContext.js';
+import { inferExplicitCuisine, resolveMealContext } from './mealContext.js';
 import { createGenieMcpSession, type GenieMcpSession } from './mcpClient.js';
 import { estimateModelCostUsd } from './model.js';
 import {
@@ -239,9 +239,11 @@ export function classifyToolScope(message: string): GenieToolScope {
       m,
     ) || isOrderingFoodPhrase;
   const looksLikeSearch =
+    inferExplicitCuisine(message) !== null ||
     /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|dessert|sweet|mithai|drink|beverage|eat|hungry|tired|comforting|light|celebrate|surprise|under|below|i want|feel like|craving|chahiye|karo|dikhao|please)\b/.test(
       m,
-    ) || /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
+    ) ||
+    /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
 
   // Preference-memory + recommendation queries need both order history and discover_dishes.
   if (isPrefDiscovery) {
@@ -388,8 +390,11 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     return;
   }
 
-  // Instant 0-token / 0-MCP fast path for capability questions ("what can you do?").
-  if (isCapabilityQuestion(userMessage)) {
+  const isUnspecifiedCraving = /^(?:something nice|(?:i )?don['’]t know what to eat)[.!?]*$/i.test(
+    userMessage.trim(),
+  );
+  // A broad craving needs one useful question before catalogue access.
+  if (isUnspecifiedCraving || isCapabilityQuestion(userMessage)) {
     await appendConversationMessage(
       adminClient,
       userId,
@@ -397,8 +402,9 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       { role: 'user', content: userMessage, metadata: userMeta },
       nowFn(),
     );
-    const replyText =
-      'I can find dishes matching your diet, allergies, budget, and delivery time, manage your cart (including swaps and quantity edits), prepare checkout previews for your explicit confirmation, and track or cancel eligible orders.';
+    const replyText = isUnspecifiedCraving
+      ? 'Are you in the mood for a full meal, a snack, or something sweet?'
+      : 'I can find dishes matching your diet, allergies, budget, and delivery time, manage your cart (including swaps and quantity edits), prepare checkout previews for your explicit confirmation, and track or cancel eligible orders.';
     emit({ type: 'text_delta', delta: replyText });
     const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
     const metrics: GenieTurnMetrics = {
@@ -413,8 +419,8 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       estimated_cost_usd: 0,
       provider: 'fast_path',
       fallback_used: false,
-      model: 'deterministic-capability',
-      pricing_note: 'Deterministic capability reply fast path (zero LLM/MCP/profile/cart calls).',
+      model: isUnspecifiedCraving ? 'deterministic-clarification' : 'deterministic-capability',
+      pricing_note: 'Deterministic reply fast path (zero LLM/MCP/profile/cart calls).',
     };
     const saved = await appendConversationMessage(
       adminClient,
@@ -1591,6 +1597,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       profile,
       toolScope,
       activeConstraints,
+      requestedCuisine: inferExplicitCuisine(effectiveUserMessage),
       lifecycleOptions: lifecycleOpts,
     });
 

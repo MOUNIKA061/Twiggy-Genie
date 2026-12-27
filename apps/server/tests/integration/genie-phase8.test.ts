@@ -16,14 +16,17 @@ const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(THIS_DIR, '../../../..');
 
 describe('Phase 8 instant fast paths & multi-restaurant migration invariants', () => {
-  it('handles greetings deterministically with 0 LLM tokens and meal-aware context', async () => {
+  it.each([
+    ['Hey Genie!', 'deterministic-greeting', 'I’m Genie'],
+    ['Something nice', 'deterministic-clarification', 'a full meal, a snack, or something sweet?'],
+  ])('handles "%s" deterministically with zero LLM tokens', async (message, model, reply) => {
     const store = seedMcpCommerceStore();
     const adminClient = createInMemoryCommerceClient(store);
     let llmCalls = 0;
     const mockModel = new MockLanguageModelV4({
       doStream: async () => {
         llmCalls += 1;
-        throw new Error('Greeting fast path must not call LLM');
+        throw new Error('Local reply must not call LLM');
       },
     });
     const env = parseEnv({ NODE_ENV: 'test', LOG_LEVEL: 'silent' });
@@ -43,11 +46,12 @@ describe('Phase 8 instant fast paths & multi-restaurant migration invariants', (
     const res = await request(app)
       .post('/api/chat')
       .set('Authorization', 'Bearer jwt-a')
-      .send({ message: 'Hey Genie!' });
+      .send({ message });
 
     expect(res.status).toBe(200);
     expect(llmCalls).toBe(0);
-    expect(res.text).toContain('deterministic-greeting');
+    expect(res.text).toContain(model);
+    expect(res.text).toContain(reply);
     expect(res.text).toContain('"input_tokens":0');
   });
 

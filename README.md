@@ -6,6 +6,8 @@ Production uses [Vercel](https://twiggy-genie-omega-puce.vercel.app) and [Render
 
 > **Acceptance audit baseline:** the clean profile/catalogue candidate at `13f3bd2` passed 200 automated tests, dataset validation and all three GitHub Actions checks for that SHA. A live run from that build scored 25/25 under the previous grader, counting 17 completed tasks, two expected refusals and six responses classified as clarifications. The previous grader accepted any nonempty answer in some cases. Its headline score should be read as historical harness output.
 >
+> **Stricter acceptance rerun at `8c6f302`:** 202 automated tests passed. The live 25-intent run recorded 14 completed tasks, four expected refusals, two incorrect responses and five cases requiring review, with zero observed recommendation or unauthorized-order violations in the checked signals. The MCP simulation caught a grouped checkout response regression that the test double had missed. The subsequent source patch fixes the missing database field selection and verifies that persisted order history retains the group ID.
+>
 > **Historical evidence from earlier builds**
 >
 > - **Live MCP simulation (`scripts/eval-mcp-15.mjs`):** **`15/15`** passed _(self-designed simulation over real Streamable HTTP `/mcp` + Supabase Cloud, NOT judges' official hidden tests)_

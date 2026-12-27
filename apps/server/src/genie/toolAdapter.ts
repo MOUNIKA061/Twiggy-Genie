@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAX_ITEM_QUANTITY,
   type CartDto,
+  type Cuisine,
   type GenieApprovalPreview,
   type GenieRecommendationItem,
   type GenieStreamEvent,
@@ -129,6 +130,7 @@ export interface BuildGenieToolsOptions {
   toolScope?: GenieToolScope;
   /** Explicit constraints from the active user turn/conversation. These outrank model guesses. */
   activeConstraints?: PersistedUserConstraints;
+  requestedCuisine?: Cuisine | null;
   lifecycleOptions?: OrderLifecycleOptions;
 }
 
@@ -547,7 +549,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
         const requestedCategory =
           singleRequiredCategory ??
           args.category ??
-          (args.cuisine === 'Desserts' ? 'dessert' : undefined) ??
+          (!options.requestedCuisine && args.cuisine === 'Desserts' ? 'dessert' : undefined) ??
           inferRequestedDishCategory(args.query) ??
           null;
         const effectiveMaxPrice = activeConstraints?.maxBudgetInr ?? args.max_price;
@@ -603,7 +605,9 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
               sanitizedQuery.trim(),
             );
           const effectiveDishQuery = isGenericCategoryToken ? undefined : sanitizedQuery;
-          const effectiveCuisine = requestedCategory === 'dessert' ? 'Desserts' : args.cuisine;
+          const effectiveCuisine =
+            options.requestedCuisine ??
+            (requestedCategory === 'dessert' ? 'Desserts' : args.cuisine);
 
           const searchRes = await searchRestaurants(
             adminClient,
@@ -819,10 +823,13 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             effectiveDishQuery && !requestedCategory ? poolCandidates : undefined,
           );
 
-          const fullRecs = [...ranked.exactMatches, ...ranked.relaxedAlternatives];
+          const fallbackRecs =
+            effectiveMaxEta === undefined && effectiveMaxPrice === undefined
+              ? ranked.relaxedAlternatives
+              : [];
           // Decision-making default: return 1 clear Best Pick + up to 2 distinct alternatives.
           const recs = selectDecisionRecommendations(
-            ranked.exactMatches.length > 0 ? ranked.exactMatches : fullRecs,
+            ranked.exactMatches.length > 0 ? ranked.exactMatches : fallbackRecs,
           );
           if (ranked.exactMatches.length > 0 && ranked.relaxedAlternatives.length > 0) {
             for (const alt of ranked.relaxedAlternatives) {

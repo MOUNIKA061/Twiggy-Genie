@@ -883,7 +883,12 @@ export function createInMemoryCommerceClient(
 
       if (table === 'orders') {
         return {
-          select() {
+          select(columns = '*') {
+            const selected = new Set(columns.split(',').map((column) => column.trim()));
+            const project = (row: OrderDbRow) =>
+              columns === '*'
+                ? { ...row }
+                : Object.fromEntries(Object.entries(row).filter(([key]) => selected.has(key)));
             return {
               eq(col1: string, val1: string) {
                 return {
@@ -894,7 +899,7 @@ export function createInMemoryCommerceClient(
                         if (!found || found.user_id !== userId) {
                           return { data: null, error: null };
                         }
-                        return { data: { ...found }, error: null };
+                        return { data: project(found), error: null };
                       },
                     };
                   },
@@ -902,7 +907,7 @@ export function createInMemoryCommerceClient(
                     const rows = [...store.orders.values()]
                       .filter((o) => col1 === 'user_id' && o.user_id === val1)
                       .sort((a, b) => b.created_at.localeCompare(a.created_at));
-                    return { data: rows.map((r) => ({ ...r })), error: null };
+                    return { data: rows.map(project), error: null };
                   },
                 };
               },
