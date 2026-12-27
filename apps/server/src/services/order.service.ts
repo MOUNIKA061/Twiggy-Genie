@@ -761,7 +761,10 @@ export async function placeOrder(
   });
 
   const rpcStart = performance.now();
-  if (isMultiRest) {
+  // Use place_multi_order_atomic whenever cart contains >1 restaurant OR uses a
+  // multi-restaurant-mode cart (restaurant_id IS NULL), avoiding legacy place_order_atomic's
+  // `WHERE id = v_cart.restaurant_id` lookup failing on NULL.
+  if (isMultiRest || cart.restaurant_id === null) {
     const etaMap: Record<string, number> = {};
     for (const rId of uniqueRestIds) {
       const r = restById.get(rId);

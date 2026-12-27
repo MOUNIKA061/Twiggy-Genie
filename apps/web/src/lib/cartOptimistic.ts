@@ -3,6 +3,7 @@ import {
   type Allergen,
   type CartDto,
   type CartItemDto,
+  type CartRestaurantGroupDto,
   type Diet,
   type DishDto,
   type RestaurantDto,
@@ -23,6 +24,8 @@ export function createEmptyCartDto(): CartDto {
   return {
     cart_id: null,
     restaurant: null,
+    restaurant_groups: [],
+    is_multi_restaurant: false,
     version: 0,
     items: [],
     item_count: 0,
@@ -98,10 +101,70 @@ export function checkPreliminaryDishSafety(
   return { allowed: true };
 }
 
+function buildRestaurantGroupsFromItems(
+  items: CartItemDto[],
+  knownRestaurants: ReadonlyMap<string, RestaurantDto>,
+  fallbackRestaurant: RestaurantDto | null,
+): CartRestaurantGroupDto[] {
+  const byRest = new Map<
+    string,
+    { items: CartItemDto[]; maxPrep: number; subtotalPaise: number; count: number }
+  >();
+
+  for (const item of items) {
+    const rId = item.restaurant_id ?? fallbackRestaurant?.id ?? 'unknown';
+    const existing = byRest.get(rId) ?? { items: [], maxPrep: 0, subtotalPaise: 0, count: 0 };
+    existing.items.push(item);
+    existing.subtotalPaise += item.unit_price_paise * item.quantity;
+    existing.count += item.quantity;
+    if (item.prep_minutes > existing.maxPrep) existing.maxPrep = item.prep_minutes;
+    byRest.set(rId, existing);
+  }
+
+  const groups: CartRestaurantGroupDto[] = [];
+  for (const [rId, agg] of byRest.entries()) {
+    const known =
+      knownRestaurants.get(rId) ?? (fallbackRestaurant?.id === rId ? fallbackRestaurant : null);
+    const restDto: RestaurantDto = known ?? {
+      id: rId,
+      name: agg.items[0]?.restaurant_name ?? 'Restaurant',
+      city: fallbackRestaurant?.city ?? 'Bengaluru',
+      cuisine: fallbackRestaurant?.cuisine ?? 'South Indian',
+      description: '',
+      lat: 0,
+      lng: 0,
+      rating: 0,
+      open_hours: '',
+      is_open: true,
+      currently_open: true,
+      availability_reason: 'Open now',
+      price_band: 2,
+      estimated_eta_minutes: agg.maxPrep > 0 ? agg.maxPrep + 15 : 30,
+      distance_km: null,
+      eta_source: 'unavailable',
+    };
+
+    groups.push({
+      restaurant: restDto,
+      items: agg.items,
+      item_count: agg.count,
+      subtotal_paise: agg.subtotalPaise,
+      subtotal_inr: paiseToRupees(agg.subtotalPaise),
+      delivery_fee_paise: 0,
+      delivery_fee_inr: 0,
+      estimated_delivery_minutes:
+        restDto.estimated_eta_minutes ?? (agg.maxPrep > 0 ? agg.maxPrep + 15 : null),
+    });
+  }
+
+  return groups;
+}
+
 export function recalculateCartTotals(
   cart: CartDto,
   items: CartItemDto[],
   restaurant: RestaurantDto | null,
+  extraRestaurant?: RestaurantDto,
 ): CartDto {
   if (items.length === 0) {
     return {
@@ -111,14 +174,30 @@ export function recalculateCartTotals(
     };
   }
 
+  const knownRestaurants = new Map<string, RestaurantDto>();
+  for (const g of cart.restaurant_groups ?? []) {
+    knownRestaurants.set(g.restaurant.id, g.restaurant);
+  }
+  if (cart.restaurant) knownRestaurants.set(cart.restaurant.id, cart.restaurant);
+  if (restaurant) knownRestaurants.set(restaurant.id, restaurant);
+  if (extraRestaurant) knownRestaurants.set(extraRestaurant.id, extraRestaurant);
+
+  const fallback = restaurant ?? cart.restaurant ?? null;
+  const groups = buildRestaurantGroupsFromItems(items, knownRestaurants, fallback);
+
   let subtotalPaise = 0;
   let itemCount = 0;
-  let maxPrep = 0;
+  let maxEta: number | null = null;
 
-  for (const item of items) {
-    subtotalPaise += item.unit_price_paise * item.quantity;
-    itemCount += item.quantity;
-    if (item.prep_minutes > maxPrep) maxPrep = item.prep_minutes;
+  for (const g of groups) {
+    subtotalPaise += g.subtotal_paise;
+    itemCount += g.item_count;
+    if (g.estimated_delivery_minutes !== null) {
+      maxEta =
+        maxEta === null
+          ? g.estimated_delivery_minutes
+          : Math.max(maxEta, g.estimated_delivery_minutes);
+    }
   }
 
   const deliveryFeePaise = cart.delivery_fee_paise;
@@ -127,7 +206,9 @@ export function recalculateCartTotals(
 
   return {
     ...cart,
-    restaurant,
+    restaurant: groups[0]?.restaurant ?? fallback,
+    restaurant_groups: groups,
+    is_multi_restaurant: groups.length > 1,
     items,
     item_count: itemCount,
     subtotal_paise: subtotalPaise,
@@ -138,30 +219,34 @@ export function recalculateCartTotals(
     discount_inr: paiseToRupees(discountPaise),
     total_paise: totalPaise,
     total_inr: paiseToRupees(totalPaise),
-    estimated_delivery_minutes:
-      cart.estimated_delivery_minutes ?? (maxPrep > 0 ? maxPrep + 15 : null),
+    estimated_delivery_minutes: maxEta ?? cart.estimated_delivery_minutes,
   };
 }
 
+/**
+ * Optimistically adds a dish across single- or multi-restaurant carts.
+ * Does NOT block cross-restaurant additions on the client — the backend enforces
+ * MULTI_RESTAURANT_CART authoritatively and returns 409 CART_RESTAURANT_CONFLICT
+ * (with safe rollback) only when multi-restaurant ordering is disabled.
+ */
 export function applyOptimisticAdd(
   current: CartDto | undefined,
   dish: DishDto,
   restaurant: RestaurantDto,
   quantity: number,
   replaceCart = false,
-): { conflict: true; cart: CartDto } | { conflict: false; cart: CartDto } {
+): { conflict: false; cart: CartDto } {
   const base = current ?? createEmptyCartDto();
 
-  if (
-    !replaceCart &&
-    base.items.length > 0 &&
-    base.restaurant &&
-    base.restaurant.id !== restaurant.id
-  ) {
-    return { conflict: true, cart: base };
-  }
+  // Backfill restaurant_id/restaurant_name on any legacy items from base.restaurant before adding.
+  const workingItems: CartItemDto[] = replaceCart
+    ? []
+    : base.items.map((item) => ({
+        ...item,
+        restaurant_id: item.restaurant_id ?? base.restaurant?.id,
+        restaurant_name: item.restaurant_name ?? base.restaurant?.name,
+      }));
 
-  const workingItems = replaceCart ? [] : [...base.items];
   const existingIdx = workingItems.findIndex((i) => i.dish_id === dish.id);
 
   if (existingIdx >= 0) {
@@ -173,6 +258,8 @@ export function applyOptimisticAdd(
       quantity: nextQty,
       line_total_paise: linePaise,
       line_total_inr: paiseToRupees(linePaise),
+      restaurant_id: existing.restaurant_id ?? restaurant.id,
+      restaurant_name: existing.restaurant_name ?? restaurant.name,
     };
   } else {
     const linePaise = dish.price_paise * quantity;
@@ -180,6 +267,8 @@ export function applyOptimisticAdd(
       id: `optimistic-${dish.id}`,
       dish_id: dish.id,
       name: dish.name,
+      restaurant_id: restaurant.id,
+      restaurant_name: restaurant.name,
       veg_type: dish.veg_type,
       jain_friendly: dish.jain_friendly,
       allergens: [...dish.allergens],
@@ -196,7 +285,12 @@ export function applyOptimisticAdd(
 
   return {
     conflict: false,
-    cart: recalculateCartTotals(base, workingItems, restaurant),
+    cart: recalculateCartTotals(
+      replaceCart ? createEmptyCartDto() : base,
+      workingItems,
+      replaceCart ? restaurant : (base.restaurant ?? restaurant),
+      restaurant,
+    ),
   };
 }
 

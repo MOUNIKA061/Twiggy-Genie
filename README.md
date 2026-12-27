@@ -2,15 +2,24 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Final Release Candidate (`release/final-integration`) — Migration 6 Applied & Live Cloud Verified.** All 6 SQL migrations are applied on Supabase Cloud (`Twiggy-Genie`), `MULTI_RESTAURANT_CART=true` live 2- and 3-restaurant atomic checkouts + Streamable HTTP `/mcp` multi-restaurant carts are verified against real PostgreSQL rows, all 3 GitHub Actions workflows passed (`8e40740`, `70` planned pgTAP assertions), **40/40** deterministic engine eval passed (`docs/EVALUATION_RESULTS.json`), and **24/25 (`96.0%`, `0` violations, `0` unauthorized/duplicate orders)** final paced live AI eval passed (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`, `scripts/eval-live-25.mjs`, `docs/EVALUATION_REPORT.md`). Pending final merge into `main`, production Railway/Vercel deploy, and manual mic/speaker voice check.
+> **Current status:** **Release Candidate (`release/ui-polish`) — Ready for Final CI Validation & Deployment Approval.** Builds on `main` (`47cff23`, Migration 6 applied on Supabase Cloud `Twiggy-Genie`) with descriptive natural-language dish substitution (`substitution.ts`), lightweight past-order preference memory (`preferenceMemory.ts`), stable single-connection SSE order tracking (`LiveOrderCard.tsx`), Hinglish quantity/removal/negation support, multi-restaurant optimistic cart + global Cart drawer, `React.lazy()` route code splitting (`-23.4%` initial JS chunk), `.gitattributes` LF normalization, and `render.yaml` / `vercel.json` manifests.
+>
+> **Latest verified results:**
+>
+> - **Automated suite:** `33/33` files, **`151/151`** tests passed
+> - **Live MCP hidden-test simulation (`scripts/eval-mcp-15.mjs`):** **`15/15`** passed (dynamic open restaurants, exact `POST /api/eval/token` contract)
+> - **Corrected live 25-intent evaluation (`scripts/eval-live-25-excellence.mjs` → `docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json`):** **`24/25` (`96.0%`)** strict rubric (`#3` warned on shellfish allergy and returned safe alternatives with `0` violations), **`0`** constraint violations, **`0`** unauthorized/duplicate orders, **`avg_tool_calls = 1.76`**, **`p50 = 7,931.37 ms`**, **`p95 = 14,179.36 ms`**, **`avg = 8,073.05 ms`**, **`127,742` in / `2,527` out tokens**, **`$0.044641`**
+> - **Historical preserved evidence:** `40/40` deterministic engine (`docs/EVALUATION_RESULTS.json`), `24/25` pre-Migration-6 (`docs/LIVE_EVALUATION_RESULTS.json`), `24/25` post-Migration-6 (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`).
+> - **Pending:** Manual physical mic/speaker voice checks, external MCP GUI clients (Claude/Cursor/ChatGPT), and public Render/Vercel deployment.
 
 ## Technology Stack
 
-- **Frontend (`@twiggy/web`):** React 19, Vite 8, TypeScript 5.9, Tailwind CSS v4, React Router v7, TanStack Query v5, Lucide React
-- **Backend (`@twiggy/server`):** Node.js 22+, Express 5, TypeScript 5.9, Zod v4, Pino, Helmet, CORS, `express-rate-limit`, Supabase JS SDK (planned wiring in Phase 2/3)
-- **Shared (`@twiggy/shared`):** Shared constants, TypeScript types, and Zod v4 schemas
-- **Testing & Quality:** Vitest 5, Supertest 7, ESLint 10, Prettier 3 (Playwright, pgTAP, MCP Inspector, and CodeQL planned for subsequent phases)
-- **Planned Infrastructure:** Supabase PostgreSQL + Auth + RLS, Official MCP TypeScript SDK (Streamable HTTP), Vercel AI SDK + Gemini API, GitHub Actions, Vercel (web), Railway (server)
+- **Frontend (`@twiggy/web`):** React 19, Vite 8, TypeScript 5.9, Tailwind CSS v4, React Router v7, TanStack Query v5, Lucide React, Web Speech API (Genie Live)
+- **Backend (`@twiggy/server`):** Node.js 22+, Express 5, TypeScript 5.9, Zod v4, Pino, Helmet, CORS, `express-rate-limit`, Supabase JS SDK, Official MCP TypeScript SDK (Streamable HTTP), Vercel AI SDK (`gemini-3.5-flash-lite` + Groq `openai/gpt-oss-20b` failover)
+- **Shared (`@twiggy/shared`):** Shared constants, TypeScript types, approval classifier, and Zod v4 schemas
+- **Database & Auth:** Supabase PostgreSQL (6 migrations, 12 RLS-protected tables, atomic checkout RPCs), Supabase Auth (Custom SMTP via Brevo)
+- **Testing & Quality:** Vitest 5, Supertest 7, pgTAP (`70` planned assertions), ESLint 10, Prettier 3, Docker validation, GitHub Actions
+- **Deployment Targets:** Render (`render.yaml`, backend) & Vercel (`vercel.json`, frontend)
 
 ## Prerequisites
 
@@ -24,7 +33,7 @@ Competition-grade, safety-first AI-powered food ordering platform built as a Typ
 npm install
 ```
 
-Optional: copy the example environment files for local overrides (the Phase 1 shell runs cleanly without Supabase or Gemini credentials):
+Optional: copy the example environment files for local overrides (shell mode starts cleanly without Supabase or AI credentials):
 
 ```bash
 cp apps/web/.env.example apps/web/.env
@@ -81,20 +90,22 @@ npm run dev:web
 5. Verify counts: `npm run db:verify`
 6. Generate TypeScript DB types: `npx supabase gen types --lang=typescript --schema public --remote`
 
-**Planned scripts (not yet added):**
+**Reproducible evaluation & verification scripts:**
 
-- `npm run test:e2e` — Playwright end-to-end tests
-- Evaluation runner — `data/intents.json` end-to-end evals (Phase 5/6)
+- `node scripts/eval-mcp-15.mjs` — 15-scenario live Streamable HTTP `/mcp` hidden-test simulation (dynamic open restaurants)
+- `node scripts/eval-live-25-excellence.mjs` — corrected live 25-intent evaluation (`docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json`)
+- `node scripts/eval-challenge-suite.mjs` — 12-scenario live challenge suite (`docs/CHALLENGE_SUITE_RESULTS.json`)
+- `npx tsx scripts/eval-phase8.ts` — 40/40 deterministic ranking & guardrail evaluation (`docs/EVALUATION_RESULTS.json`)
 
 ## Environment Variables
 
 ### Frontend (`apps/web/.env.example`)
 
-| Variable                        | Default / Example       | Purpose                                        |
-| ------------------------------- | ----------------------- | ---------------------------------------------- |
-| `VITE_API_BASE_URL`             | `http://localhost:4000` | Base URL for backend HTTP requests             |
-| `VITE_SUPABASE_URL`             | _(empty)_               | Public Supabase project URL (Phase 3)          |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | _(empty)_               | Public Supabase anon/publishable key (Phase 3) |
+| Variable                        | Default / Example       | Purpose                              |
+| ------------------------------- | ----------------------- | ------------------------------------ |
+| `VITE_API_BASE_URL`             | `http://localhost:4000` | Base URL for backend HTTP requests   |
+| `VITE_SUPABASE_URL`             | _(empty)_               | Public Supabase project URL          |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | _(empty)_               | Public Supabase anon/publishable key |
 
 > Only `VITE_`-prefixed variables are exposed to browser bundles. Server secrets must never be placed in `apps/web/.env`.
 
@@ -118,19 +129,23 @@ npm run dev:web
 | `EVAL_TOKEN_TTL_HOURS`         | `24`                    | Expiration window for eval session MCP tokens |
 | `EVAL_RATE_LIMIT_MAX_REQUESTS` | `30`                    | Max `/api/eval/token` requests per 15 min     |
 
-## Available Endpoints (Phase 3)
+## Key API & MCP Endpoints
 
-| Method & Path               | Auth                | Purpose                                                                    |
-| --------------------------- | ------------------- | -------------------------------------------------------------------------- |
-| `GET /health`               | Public              | Process liveness check                                                     |
-| `GET /ready`                | Public              | Honest dependency readiness (`Supabase Auth`, `PostgreSQL`, `Gemini`)      |
-| `GET /api/v1/status`        | Public              | Phase status, active capabilities, and required public contract names      |
-| `GET /api/profile`          | Bearer JWT          | Read own profile (idempotently initializes empty row on first call)        |
-| `PATCH /api/profile`        | Bearer JWT          | Update allowed profile fields (INR→paise, allergen normalization, strict)  |
-| `POST /api/mcp/token`       | Bearer JWT          | Generate 256-bit opaque MCP token (SHA-256 hash stored, raw shown once)    |
-| `GET /api/mcp/tokens`       | Bearer JWT          | List own token metadata (never returns `token_hash`)                       |
-| `DELETE /api/mcp/token/:id` | Bearer JWT          | Revoke own MCP token (cross-user returns `404`)                            |
-| `POST /api/eval/token`      | Public (rate-limit) | Create isolated evaluation user + profile + scoped MCP token (`{ token }`) |
+| Method & Path                | Auth                | Purpose                                                                    |
+| ---------------------------- | ------------------- | -------------------------------------------------------------------------- |
+| `GET /health`                | Public              | Process liveness check                                                     |
+| `GET /ready`                 | Public              | Honest dependency readiness (`Supabase Auth`, `PostgreSQL`, `Gemini`)      |
+| `GET /api/v1/status`         | Public              | Service status, active capabilities, and required public contract names    |
+| `GET /api/profile`           | Bearer JWT          | Read own profile (idempotently initializes empty row on first call)        |
+| `PATCH /api/profile`         | Bearer JWT          | Update allowed profile fields (INR→paise, allergen normalization, strict)  |
+| `GET /api/restaurants`       | Public              | Search/filter restaurants by city, cuisine, price, rating, ETA, open hours |
+| `GET /api/orders/:id/events` | Bearer JWT          | Authenticated SSE stream pushing live simulated order transitions & ETA    |
+| `POST /api/chat`             | Bearer JWT          | Streaming SSE Genie AI agent with visible tool traces & safe approvals     |
+| `POST /api/mcp/token`        | Bearer JWT          | Generate 256-bit opaque MCP token (SHA-256 hash stored, raw shown once)    |
+| `GET /api/mcp/tokens`        | Bearer JWT          | List own token metadata (never returns `token_hash`)                       |
+| `DELETE /api/mcp/token/:id`  | Bearer JWT          | Revoke own MCP token (cross-user returns `404`)                            |
+| `POST /api/eval/token`       | Public (rate-limit) | Create isolated evaluation user + profile + scoped MCP token (`{ token }`) |
+| `POST /mcp`                  | MCP Bearer Token    | Stateless Streamable HTTP MCP endpoint exposing the 8 required tools       |
 
 Example evaluation token request:
 
@@ -142,10 +157,11 @@ curl -X POST http://localhost:4000/api/eval/token \
 
 Response: `{"token":"twg_mcp_..."}`
 
-### Preserved Public Contracts (Future Phases)
+### Required Public MCP Contracts
 
 - MCP Streamable HTTP endpoint: `/mcp`
-- Required MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+- Required MCP tools (exact 8): `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+- Internal Genie orchestration helpers (`discover_dishes`, `list_orders`, `reorder_last_order`, `update_cart_item`, `remove_from_cart`, `clear_cart`) are attached **only** inside the agent runtime and are **not** exposed on `/mcp`.
 
 ## Documentation
 
@@ -164,9 +180,9 @@ Response: `{"token":"twg_mcp_..."}`
 - [docs/GENIE_SAFETY.md](docs/GENIE_SAFETY.md) — Trusted approval state machine, high-value double approval, and prompt-injection boundaries
 - [AI_USAGE.md](AI_USAGE.md) — Record of AI assistance used during development
 
-## Planned Deployment (Not Active in Phase 1)
+## Deployment Targets (Manifests Ready — Pending Production Launch)
 
-- **Frontend:** Vercel (`apps/web`)
-- **Backend:** Railway (`apps/server`)
-- **Database:** Supabase PostgreSQL with reviewed SQL migrations applied via CI/CD
-- GitHub Actions workflow templates are staged under `.github/workflows/` and gated until secrets and hosting projects are configured.
+- **Frontend:** Vercel (`vercel.json`, `apps/web`)
+- **Backend:** Render (`render.yaml`, `apps/server`) — Docker alternative also verified in CI
+- **Database:** Supabase PostgreSQL with 6 applied migrations (`docs/DEPLOYMENT.md`)
+- **Active GitHub Actions:** `ci.yml`, `database.yml` (70 planned pgTAP assertions), and `docker.yml` run on `main` and `release/**`.

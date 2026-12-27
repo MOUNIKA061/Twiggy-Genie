@@ -1,4 +1,4 @@
-import type { CartDto, DishDto, RestaurantDto } from '@twiggy/shared';
+import type { DishDto, RestaurantDto } from '@twiggy/shared';
 import { describe, expect, it } from 'vitest';
 import {
   applyOptimisticAdd,
@@ -129,24 +129,42 @@ describe('Phase 4.1 optimistic cart & safety helpers', () => {
     expect(step4.total_paise).toBe(0);
   });
 
-  it('preserves single-restaurant cart conflict without mutating existing cart', () => {
-    const initial: CartDto = applyOptimisticAdd(
-      createEmptyCartDto(),
-      vegDish,
+  it('supports optimistic multi-restaurant additions, preserves existing groups, and keeps duplicate dish names distinct', () => {
+    const first = applyOptimisticAdd(createEmptyCartDto(), vegDish, openRestaurant, 1).cart;
+    const sameNameOtherDish = applyOptimisticAdd(
+      first,
+      { ...vegDish, id: 'D0009', price_paise: 19900, price_inr: 199 },
       openRestaurant,
       1,
     ).cart;
+    expect(sameNameOtherDish.items).toHaveLength(2);
 
-    const conflictAttempt = applyOptimisticAdd(
-      initial,
-      { ...vegDish, id: 'D0999', restaurant_id: 'R002' },
-      otherRestaurant,
-      1,
-      false,
-    );
-    expect(conflictAttempt.conflict).toBe(true);
-    expect(conflictAttempt.cart.restaurant?.id).toBe('R001');
-    expect(conflictAttempt.cart.items).toHaveLength(1);
+    const secondRestDish: DishDto = {
+      ...vegDish,
+      id: 'D0999',
+      restaurant_id: 'R002',
+      name: 'Fish Fry',
+      price_paise: 47800,
+      price_inr: 478,
+    };
+    const multi = applyOptimisticAdd(sameNameOtherDish, secondRestDish, otherRestaurant, 1);
+    expect(multi.conflict).toBe(false);
+    expect(multi.cart.is_multi_restaurant).toBe(true);
+    expect(multi.cart.restaurant_groups).toHaveLength(2);
+    expect(multi.cart.items).toHaveLength(3);
+    expect(multi.cart.total_paise).toBe(14900 + 19900 + 47800);
+
+    // Updating qty on R002 does not disturb R001
+    const updated = applyOptimisticUpdateQty(multi.cart, 'D0999', 2);
+    expect(updated.restaurant_groups).toHaveLength(2);
+    expect(updated.total_paise).toBe(14900 + 19900 + 95600);
+
+    // Removing the only item from R002 cleanly drops only R002 group
+    const removed = applyOptimisticRemove(updated, 'D0999');
+    expect(removed.is_multi_restaurant).toBe(false);
+    expect(removed.restaurant_groups).toHaveLength(1);
+    expect(removed.restaurant?.id).toBe('R001');
+    expect(removed.items).toHaveLength(2);
   });
 
   it('serializes rapid mutations in strict FIFO order despite varying network latencies', async () => {

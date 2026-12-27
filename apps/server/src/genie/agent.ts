@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  integerRupeesToPaise,
   MAX_ITEM_QUANTITY,
+  paiseToRupees,
   type GenieStreamEvent,
   type GenieTurnMetrics,
   type OrderDto,
@@ -10,8 +12,17 @@ import {
 import { stepCountIs, streamText, type LanguageModel } from 'ai';
 import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
+import { assertDishSafe } from '../guardrails/dietAllergen.js';
+import { evaluateRestaurantAvailability } from '../guardrails/openingHours.js';
+import { findDishById, findRestaurantById } from '../repositories/catalog.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
-import { getCart, removeCartItem, updateCartItemQty } from '../services/cart.service.js';
+import {
+  addCartItem,
+  getCart,
+  removeCartItem,
+  updateCartItemQty,
+} from '../services/cart.service.js';
+import { getRestaurantMenu, searchRestaurants } from '../services/catalog.service.js';
 import {
   appendConversationMessage,
   getOrCreateConversation,
@@ -41,6 +52,21 @@ import {
   type AiProviderId,
   type ResolvedAiProvider,
 } from './providers.js';
+import {
+  extractPreferenceMemory,
+  formatPreferenceMemorySummary,
+  isPreferenceMemoryQuery,
+} from './preferenceMemory.js';
+import {
+  parseDescriptiveTarget,
+  parseDishSubstitutionIntent,
+  parseRemoveItemIntent,
+  resolveCartSourceItem,
+  resolveExplicitReplacementId,
+  selectDescriptiveReplacement,
+  type DishSubstitutionIntent,
+} from './substitution.js';
+import type { CandidateDish } from './discovery.js';
 import { buildGenieSystemPrompt } from './systemPrompt.js';
 import {
   buildGenieTools,
@@ -74,20 +100,26 @@ export interface QuantityEditIntent {
   explicitDishId?: string;
 }
 
+export { parseDishSubstitutionIntent, type DishSubstitutionIntent };
+
 /**
  * Deterministically distinguishes absolute quantity edits ("make it two",
- * "change quantity to 2", "actually just one") from relative deltas
- * ("add two more", "remove one"). Prevents small LLMs from calling add_to_cart
- * instead of update_cart_item and corrupting cart quantities.
+ * "change quantity to 2", "reduce it to one", "isko do kar do") from relative deltas
+ * ("add two more", "ek aur add karo", "remove one"). Prevents small LLMs from calling
+ * add_to_cart instead of update_cart_item and corrupting cart quantities.
  */
 export function resolveQuantityEditIntent(message: string): QuantityEditIntent | null {
   const m = message.trim().toLowerCase();
   const dishMatch = /\b(D\d{4,})\b/i.exec(message);
   const explicitDishId = dishMatch?.[1]?.toUpperCase();
 
-  const incMatch = /\badd\s+(\d+|one|ek|two|do|three|teen|four|five)\s+more\b/.exec(m);
-  if (incMatch?.[1]) {
-    const val = parseSpokenNumber(incMatch[1]);
+  const incMatch =
+    /\badd\s+(\d+|one|ek|two|do|three|teen|four|five)\s+more\b|\b(\d+|one|ek|two|do|three|teen)\s+aur\s+(?:add\s+karo|daal\s*do|de\s*do)\b/.exec(
+      m,
+    );
+  const incTok = incMatch?.[1] ?? incMatch?.[2];
+  if (incTok) {
+    const val = parseSpokenNumber(incTok);
     if (val !== null && val >= 1) {
       return { mode: 'increment', value: val, ...(explicitDishId ? { explicitDishId } : {}) };
     }
@@ -106,11 +138,16 @@ export function resolveQuantityEditIntent(message: string): QuantityEditIntent |
   }
 
   const setMatch =
-    /^(?:actually,?\s*|no,?\s*|please\s*)?(?:make\s+(?:it|the\s+quantity|quantity|d\d{4,}\s+quantity)|(?:change|set|update)\s+(?:the\s+|d\d{4,}\s+)?(?:quantity|qty)\s+(?:back\s+)?to|just)\s+(\d+|one|ek|two|do|three|teen|four|char|five|paanch)(?:\s+in\s+my\s+cart|\s+please)?[.!]*$/i.exec(
+    /^(?:actually,?\s*|no,?\s*|please\s*)?(?:make\s+(?:it|the\s+quantity|quantity|d\d{4,}\s+quantity)|reduce\s+(?:it|the\s+quantity|quantity)\s+to|(?:change|set|update)\s+(?:the\s+|d\d{4,}\s+)?(?:quantity|qty)\s+(?:back\s+)?to|just)\s+(\d+|one|ek|two|do|three|teen|four|char|five|paanch)(?:\s+in\s+my\s+cart|\s+please)?[.!]*$/i.exec(
       m,
     );
-  if (setMatch?.[1]) {
-    const val = parseSpokenNumber(setMatch[1]);
+  const hiSetMatch =
+    /^(?:isko|ye|yeh|ise)\s+(\d+|one|ek|two|do|three|teen|four|char|five|paanch)\s+kar\s*(?:do|de)[.!]*$/i.exec(
+      m,
+    );
+  const setTok = setMatch?.[1] ?? hiSetMatch?.[1];
+  if (setTok) {
+    const val = parseSpokenNumber(setTok);
     if (val !== null && val >= 1 && val <= MAX_ITEM_QUANTITY) {
       return { mode: 'set', value: val, ...(explicitDishId ? { explicitDishId } : {}) };
     }
@@ -151,13 +188,19 @@ function isSimpleViewCartQuery(message: string): boolean {
 
 export function isNegatedCancelRequest(message: string): boolean {
   const m = message.trim().toLowerCase();
-  return /\b(don't|dont|do not|never|no|not|mat|nahi|stop)\b[\s\w]{0,20}\bcancel\b|\bcancel\s+(mat|nahi|no)\b/.test(
-    m,
+  return (
+    /\b(don't|dont|do not|never|no|not|mat|nahi|stop)\b[\s\w]{0,20}\bcancel\b|\bcancel\s+(mat|nahi|no)\b/.test(
+      m,
+    ) ||
+    /\b(nahi|no),?\s*(abhi\s+)?(order|place)\s+mat\s+karo\b|\b(don't|dont|do not)\s+(place|submit|confirm)\s+(my\s+|the\s+|this\s+)?order\b|\border\s+mat\s+karo\b/.test(
+      m,
+    )
   );
 }
 
 export function classifyToolScope(message: string): GenieToolScope {
   const m = message.trim().toLowerCase();
+  const isPrefDiscovery = isPreferenceMemoryQuery(message);
   const isOrderManagement =
     /\b(track|cancel|delivered|reorder|previous|yesterday|last meal|history|eta|order status|where is my order|my orders|recent orders)\b/.test(
       m,
@@ -169,14 +212,18 @@ export function classifyToolScope(message: string): GenieToolScope {
   const mentionsOrder =
     isOrderManagement || (/\b(order|orders)\b/.test(m) && !isOrderingFoodPhrase);
   const mentionsCartMutation =
-    /\b(add|cart|make it|quantity|update|remove|delete|clear|preview|checkout|place|buy|isko)\b/.test(
+    /\b(add|cart|make it|quantity|update|remove|delete|clear|preview|checkout|place|buy|isko|hata)\b/.test(
       m,
     ) || isOrderingFoodPhrase;
   const looksLikeSearch =
-    /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|eat|hungry|under|below|i want|feel like|craving|chahiye|karo)\b/.test(
+    /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|eat|hungry|under|below|i want|feel like|craving|chahiye|karo|dikhao|please)\b/.test(
       m,
     ) || /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
 
+  // Preference-memory + recommendation queries need both order history and discover_dishes.
+  if (isPrefDiscovery) {
+    return 'full';
+  }
   // Explicit "Get me Masala Dosa from R001 and prepare a preview" or "order 10 paneer biryanis" stays full scope.
   if (isOrderManagement && !mentionsCartMutation) {
     return 'order';
@@ -274,9 +321,10 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     return;
   }
 
-  // Deterministic safety guard for negated cancellation ("don't cancel my order", "cancel mat").
+  // Deterministic safety guard for negated cancellation / negated ordering
+  // ("don't cancel my order", "cancel mat", "nahi, abhi order mat karo").
   if (isNegatedCancelRequest(userMessage)) {
-    emit({ type: 'progress', message: 'Confirming no cancellation requested…' });
+    emit({ type: 'progress', message: 'Confirming no action requested…' });
     await appendConversationMessage(
       adminClient,
       userId,
@@ -284,7 +332,11 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       { role: 'user', content: userMessage, metadata: userMeta },
       nowFn(),
     );
-    const replyText = 'Understood — I have **not** cancelled any order. Everything remains as is.';
+    const isOrderNeg =
+      /\border\b/.test(userMessage.toLowerCase()) && !/\bcancel\b/.test(userMessage.toLowerCase());
+    const replyText = isOrderNeg
+      ? 'Understood — I have **not** placed any order. Your cart remains unchanged.'
+      : 'Understood — I have **not** cancelled any order. Everything remains as is.';
     emit({ type: 'text_delta', delta: replyText });
     const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
     const metrics: GenieTurnMetrics = {
@@ -435,6 +487,448 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     );
     emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
     return;
+  }
+
+  // Deterministic cart removal ("remove the second item", "yeh hata do",
+  // "keep the biryani but remove the starter").
+  const removeIntent = parseRemoveItemIntent(userMessage);
+  if (removeIntent) {
+    emit({ type: 'progress', message: 'Updating your cart…' });
+    const callId = randomUUID();
+    const t0 = performance.now();
+    const [, cartBefore] = await Promise.all([
+      appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'user', content: userMessage, metadata: userMeta },
+        nowFn(),
+      ),
+      getCart(adminClient, userId, nowFn()),
+    ]);
+
+    let replyText: string;
+    let toolOk = false;
+    const resolution = resolveCartSourceItem(removeIntent.reference, cartBefore.items);
+
+    if (cartBefore.items.length === 0) {
+      replyText = 'Your cart is currently empty, so there is nothing to remove.';
+    } else if (resolution.status === 'ambiguous') {
+      const names = resolution.candidates.map((i) => i.name).join(', ');
+      replyText = `Multiple items match (${names}). Which one should I remove?`;
+    } else if (resolution.status === 'not_found') {
+      replyText = `I could not find **${removeIntent.reference}** in your cart. Your cart remains unchanged.`;
+    } else {
+      const target = resolution.item;
+      emit({
+        type: 'tool_start',
+        callId,
+        toolName: 'remove_from_cart',
+        label: 'Removing item from cart',
+        args: { dish_id: target.dish_id },
+      });
+      try {
+        const updatedCart = await removeCartItem(adminClient, userId, target.dish_id, nowFn());
+        emit({ type: 'cart_updated', cart: updatedCart });
+        toolOk = true;
+        const dur = Math.round((performance.now() - t0) * 100) / 100;
+        emit({
+          type: 'tool_result',
+          callId,
+          toolName: 'remove_from_cart',
+          label: 'Removing item from cart',
+          ok: true,
+          durationMs: dur,
+          summary: `Removed ${target.name}. Cart has ${updatedCart.item_count} item(s).`,
+        });
+        replyText =
+          updatedCart.items.length === 0
+            ? `Removed **${target.name}**. Your cart is now empty.`
+            : `Removed **${target.name}**${removeIntent.keepReference ? ` and kept your remaining item(s)` : ''}. Your cart total is **₹${updatedCart.total_inr}**.`;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not remove that item.';
+        replyText = msg;
+        emit({
+          type: 'tool_result',
+          callId,
+          toolName: 'remove_from_cart',
+          label: 'Removing item from cart',
+          ok: false,
+          durationMs: Math.round((performance.now() - t0) * 100) / 100,
+          summary: msg,
+        });
+      }
+    }
+
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: toolOk ? Math.round((performance.now() - t0) * 100) / 100 : 0,
+      tool_call_count: toolOk ? 1 : 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-cart-remover',
+      pricing_note: 'Deterministic cart removal fast path (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Deterministic multi-turn substitution (supports BOTH explicit IDs/recommendations
+  // AND descriptive targets like "something less spicy", "something cheaper",
+  // "faster", "another restaurant").
+  //
+  // Safety guarantee (NOT DB-atomic — compensating rollback explicitly audited):
+  // 1) Resolve source cart item (stripping articles/fillers; ask 1 question if ambiguous).
+  // 2) Pre-validate replacement dish safety, availability, qty limits, strict descriptive
+  //    predicate (e.g., strictly lower spice / strictly lower price), and INTENDED FINAL
+  //    cart total (never penalising the temporary source+replacement combined sum).
+  // 3) Add replacement first (never risk losing the original item if add fails).
+  // 4) Remove original; if removal fails, run compensating rollback and disclose if rollback fails.
+  // 5) If neither explicit nor descriptive target is recognized, DO NOT swallow the turn —
+  //    fall through cleanly to the LLM tool flow.
+  const substitution = parseDishSubstitutionIntent(userMessage);
+  if (substitution) {
+    const [cartBefore, detail, profile] = await Promise.all([
+      getCart(adminClient, userId, nowFn()),
+      getOwnedConversation(adminClient, userId, conversation.id),
+      findProfileByUserId(adminClient, userId),
+    ]);
+    const sourceResolution = resolveCartSourceItem(substitution.from, cartBefore.items);
+    const activeConstraints = extractActiveConstraints(detail.messages, userMessage);
+    const explicitReplacementId = resolveExplicitReplacementId(
+      substitution.to,
+      extractLastRecommendations(detail.messages),
+    );
+    const descriptiveKind = explicitReplacementId ? null : parseDescriptiveTarget(substitution.to);
+
+    // Only intercept when we can handle the intent deterministically (exact target,
+    // recognized descriptive constraint, or genuine cart ambiguity). Otherwise fall through to LLM.
+    if (
+      sourceResolution.status === 'ambiguous' ||
+      explicitReplacementId !== null ||
+      descriptiveKind !== null
+    ) {
+      emit({ type: 'progress', message: 'Comparing available options for your swap…' });
+      const callId = randomUUID();
+      const t0 = performance.now();
+      await appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'user', content: userMessage, metadata: userMeta },
+        nowFn(),
+      );
+
+      let replyText = 'I could not complete the swap, so your cart remains unchanged.';
+      let toolOk = false;
+      let swapReasonSuffix = '';
+      let replacementId: string | null = explicitReplacementId;
+
+      if (cartBefore.items.length === 0) {
+        replyText = 'Your cart is currently empty, so there is no dish to replace.';
+      } else if (sourceResolution.status === 'ambiguous') {
+        const names = sourceResolution.candidates.map((i) => i.name).join(', ');
+        replyText = `Multiple items in your cart match (${names}). Which one would you like to replace?`;
+      } else if (sourceResolution.status === 'not_found') {
+        replyText = `I could not find **${substitution.from}** in your cart. Your cart remains unchanged.`;
+      } else {
+        const source = sourceResolution.item;
+
+        // Live catalogue discovery for descriptive substitution targets.
+        if (!replacementId && descriptiveKind !== null) {
+          const sourceRestId = source.restaurant_id ?? cartBefore.restaurant?.id ?? '';
+          const sourceDishRow = await findDishById(adminClient, source.dish_id);
+          const sourceRestRow = sourceRestId
+            ? await findRestaurantById(adminClient, sourceRestId)
+            : null;
+          const searchCity = profile?.city ?? sourceRestRow?.city;
+          const searchRes = await searchRestaurants(
+            adminClient,
+            {
+              ...(searchCity ? { city: searchCity } : {}),
+              open_now: true,
+              page: 1,
+              limit: 8,
+              sort: 'rating_desc',
+            },
+            profile
+              ? {
+                  diet: profile.diet,
+                  allergens: profile.allergens,
+                  latitude: profile.latitude,
+                  longitude: profile.longitude,
+                }
+              : {},
+            nowFn(),
+          );
+          const targetRestIds = new Set<string>(
+            descriptiveKind === 'different_restaurant' || !sourceRestId ? [] : [sourceRestId],
+          );
+          for (const r of searchRes.restaurants) {
+            if (descriptiveKind === 'different_restaurant' && r.id === source.restaurant_id) {
+              continue;
+            }
+            if (targetRestIds.size >= 5) break;
+            targetRestIds.add(r.id);
+          }
+          const menuResults = await Promise.all(
+            [...targetRestIds].map((restId) =>
+              getRestaurantMenu(
+                adminClient,
+                restId,
+                { available_only: true },
+                profile
+                  ? {
+                      diet: profile.diet,
+                      allergens: profile.allergens,
+                      latitude: profile.latitude,
+                      longitude: profile.longitude,
+                    }
+                  : {},
+                nowFn(),
+              ).catch(() => null),
+            ),
+          );
+          const candidates: CandidateDish[] = [];
+          let sourceEta: number | null = null;
+          for (const m of menuResults) {
+            if (!m) continue;
+            for (const d of m.dishes) {
+              if (d.id === source.dish_id) {
+                sourceEta = d.estimated_eta_minutes;
+              }
+              candidates.push({
+                id: d.id,
+                name: d.name,
+                price_inr: d.price_inr,
+                veg_type: d.veg_type,
+                jain_friendly: d.jain_friendly,
+                spice_level: d.spice_level,
+                allergens: d.allergens,
+                rating: d.rating,
+                is_available: d.is_available,
+                estimated_eta_minutes: d.estimated_eta_minutes,
+                restaurant_id: m.restaurant.id,
+                restaurant_name: m.restaurant.name,
+                cuisine: m.restaurant.cuisine,
+                city: m.restaurant.city,
+              });
+            }
+          }
+          const picked = selectDescriptiveReplacement({
+            sourceItem: source,
+            sourceSpiceLevel: sourceDishRow?.spice_level ?? 3,
+            sourceEtaMinutes: sourceEta,
+            targetKind: descriptiveKind,
+            candidates,
+            cart: cartBefore,
+            diet: profile?.diet ?? null,
+            allergens: profile?.allergens ?? [],
+            ...(activeConstraints.maxBudgetInr !== undefined
+              ? { activeBudgetInr: activeConstraints.maxBudgetInr }
+              : {}),
+            multiRestaurantEnabled: env.MULTI_RESTAURANT_CART,
+          });
+          if (!picked) {
+            replyText = `I kept **${source.name}** in your cart because no ${descriptiveKind.replace('_', ' ')} eligible dish currently satisfies your dietary, allergen, availability, and budget constraints.`;
+          } else {
+            replacementId = picked.candidate.id;
+            swapReasonSuffix = ` (${picked.reason})`;
+          }
+        }
+
+        if (replacementId === source.dish_id) {
+          replyText = `**${source.name}** is already in your cart.`;
+        } else if (replacementId) {
+          emit({
+            type: 'tool_start',
+            callId,
+            toolName: 'substitute_cart_item',
+            label: 'Swapping cart item',
+            args: {
+              remove_dish_id: source.dish_id,
+              add_dish_id: replacementId,
+              quantity: source.quantity,
+            },
+          });
+          let addedReplacement = false;
+          const existingReplacement = cartBefore.items.find((i) => i.dish_id === replacementId);
+          const priorReplacementQty = existingReplacement?.quantity ?? 0;
+
+          try {
+            const replacementDish = await findDishById(adminClient, replacementId);
+            if (!replacementDish) {
+              throw new Error(`Replacement dish ${replacementId} was not found.`);
+            }
+            const replacementRest = await findRestaurantById(
+              adminClient,
+              replacementDish.restaurant_id,
+            );
+            if (!replacementRest) {
+              throw new Error('Replacement restaurant was not found.');
+            }
+            const availability = evaluateRestaurantAvailability(replacementRest, nowFn());
+            if (!availability.currentlyOpen) {
+              throw new Error(
+                `${replacementRest.name} is currently closed: ${availability.reason}`,
+              );
+            }
+            assertDishSafe(replacementDish, {
+              diet: profile?.diet ?? null,
+              allergens: profile?.allergens ?? [],
+            });
+
+            if (
+              !env.MULTI_RESTAURANT_CART &&
+              cartBefore.items.some(
+                (i) =>
+                  i.dish_id !== source.dish_id && i.restaurant_id !== replacementDish.restaurant_id,
+              )
+            ) {
+              throw new Error(
+                'Your cart currently contains items from another restaurant. Enable multi-restaurant ordering or replace the cart explicitly.',
+              );
+            }
+
+            const intendedReplacementQty = priorReplacementQty + source.quantity;
+            if (intendedReplacementQty > MAX_ITEM_QUANTITY) {
+              throw new Error(
+                `Replacement quantity would exceed the maximum of ${MAX_ITEM_QUANTITY}.`,
+              );
+            }
+
+            // Validate INTENDED FINAL cart total against explicit active budget constraint.
+            const finalTotalPaise =
+              cartBefore.subtotal_paise -
+              source.line_total_paise +
+              replacementDish.price_paise * source.quantity +
+              cartBefore.delivery_fee_paise -
+              cartBefore.discount_paise;
+            if (activeConstraints.maxBudgetInr !== undefined) {
+              const maxBudgetPaise = integerRupeesToPaise(activeConstraints.maxBudgetInr);
+              if (finalTotalPaise > maxBudgetPaise) {
+                throw new Error(
+                  `Swapping to ${replacementDish.name} would bring your final cart total to ₹${paiseToRupees(finalTotalPaise)}, which exceeds your ₹${activeConstraints.maxBudgetInr} budget. Your original item remains unchanged.`,
+                );
+              }
+            }
+
+            // Step 1: Add replacement first (never risk losing original if add fails).
+            await addCartItem(
+              adminClient,
+              userId,
+              { dish_id: replacementId, quantity: source.quantity },
+              nowFn(),
+              { multiRestaurantEnabled: env.MULTI_RESTAURANT_CART },
+            );
+            addedReplacement = true;
+
+            // Step 2: Remove original dish.
+            const updatedCart = await removeCartItem(adminClient, userId, source.dish_id, nowFn());
+            emit({ type: 'cart_updated', cart: updatedCart });
+            toolOk = true;
+            const replacement = updatedCart.items.find((item) => item.dish_id === replacementId);
+            replyText = `Replaced **${source.name}** with **${replacement?.name ?? replacementDish.name}**${swapReasonSuffix}. Your cart total is **₹${updatedCart.total_inr}**.`;
+            emit({
+              type: 'tool_result',
+              callId,
+              toolName: 'substitute_cart_item',
+              label: 'Swapping cart item',
+              ok: true,
+              durationMs: Math.round((performance.now() - t0) * 100) / 100,
+              summary: `Cart updated (${updatedCart.item_count} item(s), ₹${updatedCart.total_inr}).`,
+            });
+          } catch (err) {
+            let rollbackFailed = false;
+            if (addedReplacement) {
+              try {
+                if (priorReplacementQty > 0) {
+                  await updateCartItemQty(
+                    adminClient,
+                    userId,
+                    replacementId,
+                    { quantity: priorReplacementQty },
+                    nowFn(),
+                  );
+                } else {
+                  await removeCartItem(adminClient, userId, replacementId, nowFn());
+                }
+                const restored = await getCart(adminClient, userId, nowFn());
+                emit({ type: 'cart_updated', cart: restored });
+              } catch (rollbackErr) {
+                rollbackFailed = true;
+                logger.error(
+                  {
+                    userId,
+                    replacementId,
+                    sourceDishId: source.dish_id,
+                    err: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+                  },
+                  'Compensating rollback failed during dish substitution — manual cart review required',
+                );
+              }
+            }
+            const message =
+              err instanceof Error ? err.message : 'Could not complete this dish swap.';
+            replyText = rollbackFailed
+              ? `The swap failed and automatic cart rollback also failed (${message}). Please review your cart before checking out.`
+              : `I could not complete the swap, so your original item was kept in your cart. ${message}`;
+            emit({
+              type: 'tool_result',
+              callId,
+              toolName: 'substitute_cart_item',
+              label: 'Swapping cart item',
+              ok: false,
+              durationMs: Math.round((performance.now() - t0) * 100) / 100,
+              summary: rollbackFailed ? `Swap and rollback failed: ${message}` : message,
+            });
+          }
+        }
+      }
+
+      emit({ type: 'text_delta', delta: replyText });
+      const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+      const metrics: GenieTurnMetrics = {
+        ttft_ms: totalMs,
+        total_ms: totalMs,
+        model_duration_ms: 0,
+        tool_duration_ms: toolOk ? Math.round((performance.now() - t0) * 100) / 100 : 0,
+        tool_call_count: toolOk ? 2 : 0,
+        step_count: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        estimated_cost_usd: 0,
+        provider: 'fast_path',
+        fallback_used: false,
+        model: 'deterministic-cart-substitution',
+        pricing_note:
+          'Deterministic add-then-remove cart substitution with compensating rollback (not DB-atomic; zero LLM tokens used).',
+      };
+      const saved = await appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'assistant', content: replyText, metadata: { metrics } },
+        nowFn(),
+      );
+      emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+      return;
+    }
   }
 
   // Deterministic fast path for unambiguous cart view / total queries (0 LLM tokens).
@@ -621,16 +1115,19 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
   // Hybrid LLM path: classify compact tool scope & skip unnecessary recentOrders read on pure discovery.
   const toolScope = classifyToolScope(userMessage);
+  const needsPreferenceMemory = isPreferenceMemoryQuery(userMessage);
   emit({
     type: 'progress',
     message:
       toolScope === 'discovery'
-        ? 'Checking your saved preferences and searching restaurants…'
-        : 'Checking your profile, cart, and recent orders…',
+        ? 'Finding matching dishes…'
+        : needsPreferenceMemory
+          ? 'Checking your preferences and past orders…'
+          : 'Checking your profile, cart, and recent orders…',
   });
 
   const ctxStart = performance.now();
-  const shouldLoadOrders = toolScope !== 'discovery';
+  const shouldLoadOrders = toolScope !== 'discovery' || needsPreferenceMemory;
   const [detail, profile, activeCart, recentOrders] = await Promise.all([
     getOwnedConversation(adminClient, userId, conversation.id),
     findProfileByUserId(adminClient, userId),
@@ -685,12 +1182,18 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     ? `confirmation_id=${pendingApproval.confirmation_id}, state=${pendingApproval.state}, total=₹${pendingApproval.total_inr}`
     : 'none';
 
+  const preferenceMemory = shouldLoadOrders ? extractPreferenceMemory(recentOrders, nowFn()) : null;
+  const preferenceMemorySummary = preferenceMemory
+    ? formatPreferenceMemorySummary(preferenceMemory)
+    : undefined;
+
   const systemPrompt = buildGenieSystemPrompt({
     profile,
     activeCartSummary,
     recentOrdersSummary: shouldLoadOrders
       ? formatRecentOrdersSummary(recentOrders)
       : 'check list_orders if needed',
+    ...(preferenceMemorySummary ? { preferenceMemorySummary } : {}),
     lastRecommendationsSummary: formatRecommendationsSummary(lastRecommendations),
     pendingApprovalSummary,
     activeConstraintsSummary: formatActiveConstraintsSummary(activeConstraints),

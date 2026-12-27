@@ -1,7 +1,7 @@
 import type { GenieRecommendationItem } from '@twiggy/shared';
 import { History, MessageSquare, ShoppingBag, Sparkles } from 'lucide-react';
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CartPanel } from '../components/cart/CartPanel.js';
 import { ChatComposer } from '../components/genie/ChatComposer.js';
 import { ChatSidebar } from '../components/genie/ChatSidebar.js';
@@ -24,6 +24,7 @@ export function GeniePage() {
 
 function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const cartState = useCart();
   const genie = useGenieChat(routeChatId, {
     onConversationCreated: (newId) => {
@@ -40,8 +41,22 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
 
   const [mobileTab, setMobileTab] = useState<'chat' | 'history' | 'cart'>('chat');
   const [cartExpanded, setCartExpanded] = useState(false);
+  const sentPromptRef = useRef<string | null>(null);
   const hasCartItems = (cartState.cart?.item_count ?? 0) > 0;
   const showDesktopCart = hasCartItems || cartExpanded || Boolean(genie.pendingApproval);
+
+  useEffect(() => {
+    const prompt = searchParams.get('prompt')?.trim();
+    if (
+      !prompt ||
+      sentPromptRef.current === prompt ||
+      genie.isStreaming ||
+      genie.messages.length > 0
+    )
+      return;
+    sentPromptRef.current = prompt;
+    void genie.sendMessage(prompt);
+  }, [searchParams, genie]);
 
   const handleSelectConversation = (id: string) => {
     if (voice.isOpen) voice.endSession();
@@ -64,12 +79,14 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Sparkles className="h-5 w-5 text-brand-600" aria-hidden="true" />
-          <h1 className="text-xl font-bold tracking-tight text-stone-900">Twiggy Genie</h1>
-          <Badge variant="brand">MCP-powered</Badge>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-stone-900">Twiggy Genie</h1>
+            <p className="text-xs text-stone-500">Your food-finding companion</p>
+          </div>
           {voice.isOpen ? <Badge variant="success">Live Voice</Badge> : null}
         </div>
         <div className="flex gap-1 lg:hidden">
@@ -130,7 +147,7 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
         </div>
 
         <section
-          className={`${mobileTab === 'chat' ? 'flex' : 'hidden'} flex-col overflow-hidden rounded-xl border border-stone-200 bg-stone-50 lg:flex`}
+          className={`${mobileTab === 'chat' ? 'flex' : 'hidden'} min-h-[66vh] flex-col overflow-hidden rounded-2xl border border-stone-200 bg-stone-50 surface-shadow lg:flex`}
         >
           <div className="hidden items-center justify-end border-b border-stone-200 bg-white px-3 py-1.5 lg:flex">
             {!showDesktopCart ? (
@@ -194,7 +211,7 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
             />
           )}
 
-          <div className="border-t border-stone-200 bg-white p-3">
+          <div className="border-t border-stone-200 bg-white p-3 sm:p-4">
             <ChatComposer
               isStreaming={genie.isStreaming}
               isVoiceLiveOpen={voice.isOpen}

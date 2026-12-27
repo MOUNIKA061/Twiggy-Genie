@@ -209,10 +209,6 @@ export function useCart() {
         quantity,
         options?.replaceCart ?? false,
       );
-      if (preview.conflict) {
-        options?.onRestaurantConflict?.();
-        return { ok: false, conflict: true };
-      }
 
       return runQueuedMutation(
         dish.id,
