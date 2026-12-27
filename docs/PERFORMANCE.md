@@ -88,4 +88,4 @@ We retained official `anonClient.auth.getUser(accessToken)` inside `measureAuthC
 
 ## 7. Remaining Architectural Note
 
-No new SQL migrations or Redis caches were added in Phase 4.1. Existing Phase 2 indexes already cover `carts(user_id) WHERE status='active'`, `cart_items(cart_id)`, `dishes(restaurant_id)`, `restaurants(city, ...)`, `orders(user_id, created_at desc)`, `order_items(order_id)`, and `confirmations(user_id, expires_at)`. For production deployment (Phase 6), co-locating the Railway backend region near Supabase (`ap-northeast-1`, Tokyo) will further drop per-query RTT from ~200 ms to ~2–5 ms.
+No new SQL migrations or Redis caches were added in Phase 4.1. Existing Phase 2 indexes already cover `carts(user_id) WHERE status='active'`, `cart_items(cart_id)`, `dishes(restaurant_id)`, `restaurants(city, ...)`, `orders(user_id, created_at desc)`, `order_items(order_id)`, and `confirmations(user_id, expires_at)`. For production deployment, co-locating the Render backend region near Supabase (`ap-northeast-1`, Tokyo) helps reduce per-query RTT (historically also considered for Railway before selecting Render).

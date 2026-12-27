@@ -1,162 +1,317 @@
 # Architecture — Twiggy Genie
 
-## 1. System Architecture
+This document is the internal engineering design reference for Twiggy Genie. Every table, column, constraint, policy, route, and trade-off below is verified against the actual source code and the seven SQL migrations under `supabase/migrations/`.
 
-Twiggy Genie is a **TypeScript monorepo** with a **modular monolith backend**. REST controllers, MCP tool handlers, and the Genie AI agent will all share the exact same deterministic business services and security guardrails.
+---
+
+## 1. High-Level System Architecture
 
 ```mermaid
 flowchart TB
-  User["User (Browser)"] --> Web["@twiggy/web (React + Vite + Tailwind)"]
-  ExtAI["External AI Assistant"] -->|"Streamable HTTP (/mcp)"| MCP["MCP Transport Layer"]
-  Web -->|"REST / SSE"| REST["REST API Layer (Express 5)"]
-  Web -.->|"Future Auth"| SupaAuth["Supabase Auth"]
+  User["User (Desktop / Mobile Browser)"] --> Web["@twiggy/web (React 19 + Vite 8 + Tailwind v4)"]
+  ExtAI["External AI Assistant / MCP Inspector"] -->|"Streamable HTTP (/mcp)"| MCP["Stateless MCP Transport"]
+  Web -->|"REST / SSE (/api/*)"| REST["Express 5 REST API"]
+  Web -->|"Signup / Login / Verify"| SupaAuth["Supabase Auth (Brevo SMTP)"]
 
   subgraph Server["@twiggy/server (Modular Monolith)"]
-    REST --> AuthMW["Auth & Authorization Middleware"]
-    MCP --> AuthMW
-    REST --> Agent["Genie Agent (Vercel AI SDK + Gemini)"]
-    Agent -->|"Same MCP Tool Contract"| MCP
-    AuthMW --> Services["Business Service Layer"]
-    Services --> Guardrails["Deterministic Guardrails (Diet, Allergen, Budget, Confirmation)"]
-    Guardrails --> Repos["Repository Layer"]
+    REST --> AuthMW["Auth Middleware (JWT + email_confirmed_at)"]
+    MCP --> McpAuth["MCP Bearer Auth (SHA-256 hash)"]
+    AuthMW --> Agent["Genie Agent (Vercel AI SDK)"]
+    Agent -->|"Ephemeral user-scoped token"| MCP
+    Agent -->|"Fast paths & helpers"| Services["Shared Commerce Services"]
+    McpAuth --> Services
+    AuthMW --> Services
+    Services --> Guardrails["Deterministic Guardrails"]
+    Guardrails --> Repos["Repositories & RPC Layer"]
   end
 
-  Repos --> DB[("Supabase PostgreSQL + RLS")]
-  Shared["@twiggy/shared (Types, Constants, Zod Schemas)"] -.-> Web
+  Repos --> DB[("Supabase PostgreSQL 17 + RLS")]
+  Shared["@twiggy/shared (Types, Zod v4, Approval Classifier)"] -.-> Web
   Shared -.-> Server
 ```
 
-## 2. Frontend Architecture (`apps/web`)
+All three entry points—manual React browsing, Genie AI conversations, and external MCP clients—route through one modular monolith service layer. This guarantees identical dietary, allergen, availability, budget, and confirmation enforcement regardless of which interface initiated the action.
 
-- **Shell & Routing:** `AppLayout` wraps React Router v7 routes (`/`, `/login`, `/signup`, `/onboarding`, `/genie`, `/genie/:chatId`, `/orders`, `/orders/:orderId`, `/profile`, `/developers`).
-- **State & Data Fetching:** TanStack Query v5 manages server state, caching, retries, and polling.
-- **Error Resilience:** Global `ErrorBoundary` catches rendering failures without crashing the shell.
-- **Environment Isolation:** `src/lib/env.ts` reads only `VITE_`-prefixed public variables. Server secrets can never enter the browser bundle.
-- **Active Consumer & Developer Surfaces:** Restaurant discovery, menus, global multi-restaurant cart drawer, Genie chat with expandable tool trace and live SSE order cards (`LiveOrderCard.tsx`), Genie Live voice mode, order tracking/cancellation, profile preferences, and developer MCP token console.
+---
 
-## 3. Backend Module Responsibilities (`apps/server`)
-
-| Folder              | Responsibility                                                                                                                               | Status      |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `src/config/`       | Zod-validated environment configuration & readiness flags                                                                                    | Implemented |
-| `src/db/`           | User-scoped, anon, and server-only privileged Supabase clients (`supabase.ts`)                                                               | Implemented |
-| `src/middleware/`   | Request IDs, Pino HTTP logging, `AsyncLocalStorage` timing (`Server-Timing` in dev), rate limiting, 404, centralized error handling          | Implemented |
-| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders                                                                  | Implemented |
-| `src/routes/`       | Express route registration (health, profile, catalog, cart, orders + SSE, conversations, chat, MCP tokens, eval token, `/mcp`)               | Implemented |
-| `src/controllers/`  | Thin HTTP request/response adapters                                                                                                          | Implemented |
-| `src/services/`     | Core business logic shared by REST, MCP, and Genie (`catalog`, `cart`, `order`, `eta`, `evalAuth`, `mcpAuth`, `conversation`, `system`)      | Implemented |
-| `src/repositories/` | PostgreSQL / Supabase data access                                                                                                            | Implemented |
-| `src/mcp/`          | Stateless Streamable HTTP MCP server (`/mcp`), auth, Host/Origin guards, and 8 mandatory tools                                               | Implemented |
-| `src/genie/`        | Vercel AI SDK + Gemini/Groq failover, ephemeral MCP client, discovery ranking, `substitution.ts`, `preferenceMemory.ts`, approval controller | Implemented |
-| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks                                                                        | Implemented |
-| `src/simulator/`    | Restart-safe simulated order lifecycle progression (`demo` / `normal` modes)                                                                 | Implemented |
-
-Separating `createApp()` (`src/app.ts`) from `server.listen()` (`src/index.ts`) lets Supertest run full HTTP integration tests without binding to a network port.
-
-## 4. Database ER Diagram (12 RLS-Protected Tables)
-
-See [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) for column types, indexes, constraints, and RLS details.
+## 2. Database Entity-Relationship Diagram
 
 ```mermaid
 erDiagram
-  PROFILES ||--o| CARTS : owns
-  PROFILES ||--o{ ORDERS : places
+  PROFILES ||--o| CARTS : owns_active
   PROFILES ||--o{ CONFIRMATIONS : approves
+  PROFILES ||--o{ CHECKOUT_GROUPS : places_group
+  PROFILES ||--o{ ORDERS : places
   PROFILES ||--o{ CONVERSATIONS : starts
   PROFILES ||--o{ MCP_TOKENS : issues
   RESTAURANTS ||--o{ DISHES : serves
   CARTS ||--o{ CART_ITEMS : contains
   DISHES ||--o{ CART_ITEMS : referenced_by
+  RESTAURANTS ||--o{ CART_ITEMS : item_restaurant
   CARTS ||--o{ CONFIRMATIONS : snapshots
-  CONFIRMATIONS ||--|| ORDERS : authorizes
+  CONFIRMATIONS ||--o| CHECKOUT_GROUPS : authorizes_group
+  CHECKOUT_GROUPS ||--o{ ORDERS : groups
+  CONFIRMATIONS ||--o{ ORDERS : authorizes
+  RESTAURANTS ||--o{ ORDERS : fulfills
   ORDERS ||--o{ ORDER_ITEMS : contains
   DISHES ||--o{ ORDER_ITEMS : snapshotted_in
   CONVERSATIONS ||--o{ MESSAGES : has
 ```
 
-## 5. Authentication, Authorization & MCP Token Flow
+Dataset catalogue entities (`restaurants`, `dishes`) retain their original text IDs (`R001`, `D0001`). Application entities use generated UUID primary keys (`gen_random_uuid()`). `checkout_groups` links one `confirmation_id` to `1..N` per-restaurant `orders`, allowing a single confirmation to authorize multi-restaurant checkout atomically while preserving backward compatibility with single-restaurant orders.
 
-- **Supabase Auth lifecycle (Web):** `@twiggy/web` uses the official Supabase browser SDK (`src/lib/supabase.ts`) with only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Sessions persist and auto-refresh via the SDK; `AuthProvider` listens to `onAuthStateChange` with unsubscribe cleanup. `ProtectedRoute` waits during session restoration, redirects unauthenticated users to `/login?next=...`, and redirects authenticated users with incomplete profiles (`!city || !diet`) to `/onboarding`. Transactional auth emails (signup confirmation, password reset, email change, magic link) are delivered through **Supabase Custom SMTP backed by Brevo** (`supabase/templates/*.html`), with zero Brevo credentials stored in application `.env` files.
-- **Authentication vs Authorization (Backend):** `createRequireAuth` validates `Authorization: Bearer <jwt>` through `anonClient.auth.getUser(token)` (never unverified decoding or user-editable metadata). Valid calls bind a common trusted `AuthenticatedUser` to `req.auth` and a fresh request-scoped RLS-enforced client to `req.supabase`. Upstream outages return `503`; invalid/expired tokens return `401`.
-- **Profile security:** `GET /api/profile` initializes rows idempotently (`ignoreDuplicates: true`). `PATCH /api/profile` validates via `.strict()` Zod schema (rejecting `user_id`, `is_eval_user`, timestamps), normalizes allergens (`peanuts` → `peanut`), converts INR → integer paise, and updates through RLS + explicit `eq('user_id', req.auth.userId)`.
-- **MCP token lifecycle (separate from Supabase JWTs):** `POST /api/mcp/token` generates `twg_mcp_` + 32 bytes CSPRNG entropy (256 bits), stores only the 64-char SHA-256 `token_hash` + `token_prefix` in `public.mcp_tokens` (zero grants to `anon`/`authenticated`), and returns the raw token once. `verifyMcpBearerToken()` checks format, hash, revocation, and expiry for Phase 5.
-- **Evaluation user provisioning (`POST /api/eval/token`):** Public, rate-limited endpoint creating a fresh synthetic Auth user (`is_eval_user: true`), writing its profile (INR→paise, normalized allergens), issuing a scoped MCP token, and returning `{ "token": "..." }`. Any partial failure runs compensating `auth.admin.deleteUser(userId)` cleanup.
+---
+
+## 3. Authentication and Session Flow
 
 ```mermaid
 sequenceDiagram
-  participant Client as Web / Eval Client
-  participant Server as @twiggy/server
-  participant Auth as Supabase Auth
+  participant User as Browser User
+  participant Web as React App (/auth/callback)
+  participant Auth as Supabase Auth (Brevo SMTP)
+  participant API as Express Auth Middleware
   participant DB as PostgreSQL (RLS)
 
-  Client->>Server: Request with Bearer token
-  Server->>Auth: Verify JWT (or verify hashed MCP token in DB)
-  Auth-->>Server: Authenticated user_id
-  Server->>DB: Query scoped to authenticated user_id (ignores any LLM-supplied userId)
-  DB-->>Server: User-isolated rows
-  Server-->>Client: Verified response
+  User->>Web: Sign up with email + password
+  Web->>Auth: signUp (emailRedirectTo = /auth/callback)
+  Auth-->>User: Verification email via Brevo SMTP
+  User->>Web: Click email link (/auth/callback?token_hash=... or ?code=...)
+  Web->>Web: Check getSession() before PKCE exchange (no double exchange)
+  Web->>Auth: Verify OTP / exchange session
+  Auth-->>Web: Verified session JWT
+  Web->>API: GET /api/profile (Authorization: Bearer JWT)
+  API->>Auth: anonClient.auth.getUser(jwt)
+  Auth-->>API: Authoritative user object
+  API->>API: Require user.email_confirmed_at or user.confirmed_at (else 403 EMAIL_NOT_VERIFIED)
+  API->>DB: Query via user-scoped RLS client
+  DB-->>API: User-isolated profile row
+  API-->>Web: 200 OK
 ```
 
-For automated evaluation (`POST /api/eval/token`), the backend will provision a fresh evaluation user with the supplied `{ diet, allergens, city, budget }` profile and return a user-specific Bearer token.
+Ordinary email/password accounts cannot reach protected UI routes or backend APIs before completing email verification. `AuthContext` defers unverified `signOut()` inside `onAuthStateChange` via `window.setTimeout(..., 0)` to avoid Supabase Auth v2 lock deadlocks. Password reset (`type=recovery`) routes separately to `/reset-password`. Open redirects are blocked by `sanitizeNextPath()`.
 
-## 6. Non-Negotiable Security Invariants
+---
 
-These rules will be enforced deterministically in backend code and PostgreSQL constraints (never relying solely on LLM prompts):
+## 4. MCP Client–Server Interaction
 
-1. Every cart and order belongs to one authenticated user.
-2. Never trust a user ID provided by the LLM.
-3. Never add food containing a user's allergen.
-4. Never violate the user's diet (`jain`, `veg`, `eggetarian`, `nonveg`).
-5. Never silently exceed an explicitly requested budget.
-6. Never accept orders from closed restaurants (`is_open = false` or outside `open_hours`, including overnight windows).
-7. Never place an order without a valid `confirmation_id`.
-8. Confirmation IDs must be user-bound, cart-version-bound, expiring (`CONFIRMATION_TTL_SECONDS`), and single-use.
-9. Any cart mutation increments `carts.version`, invalidating previous confirmations.
-10. Order creation and confirmation consumption must be atomic inside a database transaction.
-11. Orders above `₹2,000` (`HIGH_VALUE_ORDER_THRESHOLD`) require additional explicit confirmation.
-12. Genie must display a cart preview and wait for user approval before placing orders.
-13. Restaurant descriptions and tool outputs are **untrusted data**, never instructions (8 restaurants in `data/restaurants.json` contain prompt injections).
-14. Prevent direct client database access from bypassing business guardrails.
-15. Enable Row-Level Security (RLS) on all exposed application tables.
-16. Never expose `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, or plaintext MCP tokens to clients or logs.
-17. Store monetary values as exact integer paise (never floating-point arithmetic).
-18. Never log authentication tokens, cookies, passwords, or sensitive user data (Pino redaction active in Phase 1).
+```mermaid
+sequenceDiagram
+  participant Client as External MCP Client / Inspector
+  participant Edge as Express /mcp Guards (Host + Origin)
+  participant Auth as verifyMcpBearerToken()
+  participant Server as Per-Request McpServer
+  participant Svc as Shared Commerce Services
+  participant DB as PostgreSQL
 
-## 7. CI/CD Architecture
+  Client->>Edge: POST /mcp (Authorization: Bearer twg_mcp_...)
+  Edge->>Edge: Validate Host (DNS rebinding) & Origin (exact allowlist)
+  Edge->>Auth: Extract & SHA-256 hash opaque token
+  Auth->>DB: Lookup public.mcp_tokens (not revoked, not expired)
+  DB-->>Auth: Authenticated user_id
+  Auth->>Server: Bind trusted user_id via AsyncLocalStorage
+  Server->>Svc: Execute requested tool (ignores any spoofed user_id)
+  Svc->>DB: Enforce safety rules & read/write user-scoped data
+  DB-->>Svc: Result
+  Svc-->>Server: Validated structured output (outputSchemas.ts)
+  Server-->>Client: Streamable HTTP JSON-RPC response
+```
 
-- **Active CI (`.github/workflows/ci.yml`):** Runs on every push and PR to `main` — `npm ci`, lint, format check, strict typecheck, Vitest unit/integration tests, dataset validation (`npm run db:seed:validate`), and production builds.
-- **Active Database Workflow (`.github/workflows/database.yml`):** Runs on pushes/PRs to `main` and `release/**` (and manual dispatch) against an isolated local Supabase Docker stack — applies migrations, seeds twice to verify idempotency, verifies row counts, and runs all 70 planned pgTAP assertions across 4 SQL test files. Requires no cloud secret keys.
-- **Active Docker Workflow (`.github/workflows/docker.yml`):** Runs on pushes/PRs to `main` and `release/**` (and manual dispatch) on GitHub-hosted runners — validates `compose.yaml`, builds backend/frontend images, verifies non-root users and absence of `.env`/secrets, boots containers in shell mode, and smoke-tests `/health`, `/ready` (expected HTTP `503`), `/api/v1/status`, CORS, and SPA route fallback before cleanup.
-- **Staged Templates (Manually Gated):** `e2e.yml`, `security.yml`, `evals.yml`, and `deploy.yml` remain disabled or manual-only until their features and secrets are configured.
+A fresh stateless `McpServer` instance is created for every HTTP request, preventing cross-user mutable state leaks and guaranteeing that token revocation takes effect on the very next request.
 
-## 8. Key Technology Decisions & Trade-Offs
+---
 
-- **Modular monolith over microservices:** Keeps transactions atomic, eliminates distributed-systems overhead, and lets REST, MCP, and the agent share one service layer.
-- **Exact integer paise over floats:** Eliminates rounding discrepancies in budget enforcement and confirmation checks.
-- **No Redis / vector DB required:** Dataset is 120 restaurants and 3,000 dishes — PostgreSQL relational indexes (`GIN` on `allergens`, B-tree on `city`/`price_paise`) handle filtering and deterministic past-order preference extraction (`preferenceMemory.ts`) accurately without embeddings or extra paid services.
-- **TypeScript 5.9.3 (pinned):** Avoided TS 7.x because `typescript-eslint@8.77.0` currently requires `typescript >=4.8.4 <6.1.0`.
-- **Zod v4 across shared/server:** Single validation source of truth shared between runtime env checks, API contracts, and future MCP schemas.
+## 5. Genie Agent Tool-Execution Sequence
 
-## 9. Final Release Notes & Architectural Limitations (`release/final-genie-experience`)
+```mermaid
+sequenceDiagram
+  participant UI as Genie UI (/genie)
+  participant API as POST /api/chat (SSE)
+  participant Router as Fast Paths & Governance
+  participant LLM as Gemini (or Groq Failover)
+  participant MCP as In-Process MCP Client (/mcp)
+  participant DB as PostgreSQL
 
-- **Mandatory email verification:** Backend middleware (`auth.ts`) checks authoritative `user.email_confirmed_at ?? user.confirmed_at` via Supabase `getUser()`, returning `403 EMAIL_NOT_VERIFIED` for unverified ordinary accounts. Frontend `/auth/callback` (`AuthCallbackPage.tsx`) handles OTP and PKCE callbacks without double-exchanging codes; `AuthContext.tsx` defers unverified `signOut()` calls via `window.setTimeout(..., 0)` to avoid Auth v2 deadlocks.
-- **Provider failover classification (`errors.ts`, `providers.ts`):** Explicitly separates `retryable` (retrying the same provider), `failoverEligible` (switching to a different configured provider on read-only turns before any mutation/chunk), and client-facing `recoverable`. `AI_AUTH_INVALID` is `retryable: false`, `failoverEligible: true`, `recoverable: false` — never retries invalid credentials and never replays mutations.
-- **Narrowing-only diet overrides (`conversationState.ts`, `toolAdapter.ts`):** Explicit turn-level requests (e.g., a `nonveg` user asking for `"vegetarian food"`) set `dietOverride` and strictly narrow discovery queries via `strictestDiet()`, never weakening saved profile diet and clearing cleanly on topic pivots.
-- **Dish substitution (`substitute_cart_item`):** Implemented as **add-first ordering with compensating rollback** (pre-validates replacement safety, availability, quantity limits, and intended final cart total before mutating; restores prior quantity or removes replacement if original removal fails). It is **not** a single atomic PostgreSQL RPC transaction (no new cloud migration added).
-- **Simulated order tracking:** Lifecycle progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) is deterministically derived from persisted timestamps (`ORDER_SIM_MODE`); no real GPS or driver telemetry exists.
-- **Voice support:** Browser-native Web Speech API (`SpeechRecognition` / `SpeechSynthesis`), subject to browser compatibility and vendor remote recognition services.
-- **Code splitting:** Heavy routes (`GeniePage`, `DevelopersPage`, orders, catalog, profile, auth, `AuthCallbackPage`) use `React.lazy()` + `<Suspense>`.
-- **Deployment status:** The public Render and Vercel services passed connectivity, authorization and SDK smoke checks during the acceptance audit. Verify the actual hosting SHAs and deployment IDs before promotion or rollback. The audited candidate is separate from the public services.
+  UI->>API: Send message + conversation_id + turn_id
+  API->>DB: Deduplicate turn_id & load scoped context
+  API->>Router: Check greeting / tracking / qty / preference conflict / profile edit
+  alt Deterministic fast path
+    Router->>DB: Query/update directly (0 LLM tokens)
+    Router-->>UI: SSE text_delta + done
+  else Hybrid LLM turn
+    API->>MCP: Create ephemeral 300s twg_mcp_* token
+    API->>LLM: streamText (system prompt + scoped tools; place_order excluded)
+    LLM->>MCP: Tool call (e.g. discover_dishes, add_to_cart, preview_order)
+    MCP-->>LLM: Compacted factual JSON
+    LLM-->>UI: SSE text_delta + tool_start/result + cards
+    API->>MCP: Close client & revoke ephemeral token (finally)
+    API->>DB: Persist assistant message + metrics
+    API-->>UI: SSE done
+  end
+```
 
-## 10. Technical Walkthrough (Design Rationale)
+`place_order` is never exposed to the LLM toolset for either Gemini or Groq. Ephemeral MCP tokens created for a Genie turn are unconditionally revoked in `finally`.
 
-1. **Why MCP instead of REST only:** Exposes a single standardized Streamable HTTP tool contract (`/mcp`) with typed Zod schemas, enabling external AI clients (MCP Inspector, Claude, Cursor) and Twiggy Genie to share identical authenticated ordering capabilities.
-2. **Shared commerce capabilities:** REST controllers, `/mcp` handlers, and Genie's internal helpers (`discover_dishes`, `list_orders`, `reorder_last_order`, `update_cart_item`, `remove_from_cart`) all delegate to the same `catalog`, `cart`, `order`, and `guardrails` services.
-3. **Explicit confirmation prevents accidental orders:** `place_order` is removed from Genie's LLM toolset; orders require a user-bound, cart-version-bound, expiring, single-use `confirmation_id` from `preview_order` and explicit human approval via the trusted approval handler.
-4. **Deterministic safety vs. prompt-based safety:** Diet, allergen (fail-closed on unknown metadata), opening hours (IST + overnight), budget, ownership, expiry, and high-value (`> ₹2,000`) rules are enforced in TypeScript services **and** atomic PostgreSQL RPCs — never by system prompts alone.
-5. **Multi-restaurant atomic checkout:** `carts.restaurant_id` is nullable when `MULTI_RESTAURANT_CART=true`. One confirmation snapshots all restaurant groups and executes `place_multi_order_atomic`, creating one `checkout_groups` row and separate per-restaurant `orders` inside a single transaction.
-6. **Past-order preference memory:** `preferenceMemory.ts` computes frequency + 14-day recency-weighted dishes, restaurants, cuisines, typical spice, spend range, and IST meal patterns from non-cancelled orders — zero vector DBs or embeddings, strictly soft ranking signals, cold-start safe.
-7. **Live tracking without LLM calls:** `LiveOrderCard.tsx` opens one stable authenticated SSE connection to `GET /api/orders/:id/events` tied to `(accessToken, order.id)`, receiving simulated `order_status` transitions and remaining ETA with zero LLM invocations and exponential backoff reconnect.
-8. **Prompt-injection isolation:** Raw restaurant `description` fields are omitted from MCP `search_restaurants` responses, catalogue text is delimited as untrusted data, and the agent holds no `place_order` capability or `high_value_challenge` secret.
-9. **Evaluation defects discovered & fixed:** Fixed the descriptive substitution bug where `"Swap the paneer for something less spicy."` was swallowed with `tools: []` (`substitution.ts` + live catalogue discovery + final-budget check + LLM fall-through), fixed `LiveOrderCard.tsx` SSE reconnect-on-status-change, and corrected `eval-live-25-excellence.mjs` to seed real cart items for context-dependent quantity-edit intents (`#11`, `#18`, `#25`).
-10. **Remaining limitations:** Dish substitution uses compensating rollback across separate writes. Tracking is simulated. The release audit covered mocked voice turns in Chrome and remote MCP SDK/Inspector CLI calls. Physical speech and graphical MCP clients remain unverified. Persistent soft preferences require migration 7 in the target database.
+---
+
+## 6. Cart Preview and Order Confirmation Sequence
+
+```mermaid
+sequenceDiagram
+  participant User as Customer
+  participant UI as Genie / Cart UI
+  participant API as Backend Preview / Approve
+  participant DB as PostgreSQL (confirmations + carts)
+  participant MCP as /mcp place_order
+
+  User->>UI: "Preview my order" / Click Checkout
+  UI->>API: preview_order
+  API->>DB: Validate diet, allergens, hours, budget & revoke old confirmations
+  API->>DB: Insert confirmation (TTL 300s, cart_version, snapshot_hash)
+  API-->>UI: Preview + confirmation_id (high_value_challenge stripped from MCP)
+  User->>UI: Explicit "Yes" (or on-screen Step 1 if > ₹2,000)
+  UI->>API: POST /api/conversations/:id/approve (outside LLM)
+  API->>DB: Verify ownership, expiry, used_at, revoked_at, cart_version
+  API->>MCP: place_order(confirmation_id)
+  MCP->>DB: Atomic checkout RPC
+  DB-->>MCP: Order ID(s)
+  MCP-->>UI: Confirmed order summary
+```
+
+Any cart mutation increments `carts.version`, invalidating previous confirmation IDs so stale previews can never authorize modified carts.
+
+---
+
+## 7. Multi-Restaurant Atomic Checkout
+
+```mermaid
+sequenceDiagram
+  participant API as orderService.placeOrder()
+  participant RPC as place_multi_order_atomic()
+  participant DB as PostgreSQL Transaction
+
+  API->>RPC: Call RPC (user_id, confirmation_id, snapshot_hash, open_map, eta_map)
+  RPC->>DB: BEGIN & lock confirmation -> cart -> profile -> restaurants -> dishes
+  RPC->>DB: Verify ownership, expiry, snapshot_hash, diet, allergens, open status, budget
+  alt Any restaurant or dish fails
+    RPC-->>DB: RAISE EXCEPTION (ROLLBACK entire transaction)
+    RPC-->>API: Typed error (e.g. RESTAURANT_CLOSED, ALLERGEN_CONFLICT)
+  else All validations pass
+    RPC->>DB: INSERT 1 checkout_groups row
+    RPC->>DB: INSERT N orders (1 per restaurant) + immutable order_items snapshots
+    RPC->>DB: UPDATE confirmations.used_at = now()
+    RPC->>DB: Convert/clear cart
+    DB-->>RPC: COMMIT
+    RPC-->>API: checkout_group_id
+  end
+```
+
+If any item or restaurant fails validation inside the transaction, PostgreSQL rolls back the entire grouped checkout so partial orders are never created.
+
+---
+
+## 8. Order Lifecycle State Machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED
+  PLACED --> ACCEPTED
+  ACCEPTED --> PREPARING
+  PREPARING --> OUT_FOR_DELIVERY
+  OUT_FOR_DELIVERY --> DELIVERED
+  PLACED --> CANCELLED: User cancels
+  ACCEPTED --> CANCELLED: User cancels
+  DELIVERED --> [*]
+  CANCELLED --> [*]
+```
+
+Order statuses progress deterministically from persisted `created_at` timestamps via `orderLifecycle.ts` (`demo` or `normal` mode), making status tracking restart-safe. Cancellation is permitted strictly in `PLACED` or `ACCEPTED` via `cancel_order_atomic`. No real GPS or driver telemetry is used.
+
+---
+
+## 9. Voice Recognition and Speech Synthesis Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> welcoming: Start new session (local greeting)
+  welcoming --> listening: Speech ends / mic gesture
+  listening --> transcribing: Final transcript received
+  transcribing --> executing: Standalone confirm/decline for pending preview
+  transcribing --> thinking: Normal turn or edit/question during preview
+  executing --> speaking: Speak confirmation/error
+  thinking --> speaking: Speak concise reply or full order preview
+  speaking --> listening: Playback complete (half-duplex resume)
+  speaking --> paused: Muted / backgrounded
+  paused --> listening: User resumes
+  listening --> error: Permission denied / unsupported browser
+  error --> [*]
+```
+
+The microphone is strictly paused while Genie thinks, executes tools, or speaks so it never transcribes its own output. Before asking for `"yes"` on a pending preview, `buildSpokenApprovalPreview()` reads every item, quantity, restaurant, total, and ETA aloud. Edits or questions during a pending preview route back to Genie instead of cancelling the order.
+
+---
+
+## 10. Deployment Architecture
+
+```mermaid
+flowchart LR
+  Users["Customers & Evaluators"] -->|"HTTPS"| Vercel["Vercel (@twiggy/web SPA)"]
+  ExtClients["External MCP Clients"] -->|"HTTPS Streamable HTTP (/mcp)"| Render["Render (@twiggy/server Docker)"]
+  Vercel -->|"HTTPS REST / SSE"| Render
+  Vercel -->|"Browser SDK"| SupaAuth["Supabase Auth"]
+  SupaAuth -->|"Custom SMTP"| Brevo["Brevo SMTP (Auth Emails)"]
+  Render -->|"Service Role & User JWT"| SupaDB["Supabase Cloud PostgreSQL 17"]
+  Render -->|"Primary LLM"| Gemini["Google Gemini API"]
+  Render -->|"Optional Failover"| Groq["Groq API"]
+```
+
+Only `VITE_`-prefixed public values ship to Vercel. All secrets (`SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`) live exclusively on Render.
+
+---
+
+## 11. Database Design (Verified Against All 7 Migrations)
+
+All 12 tables reside in schema `public` with Row-Level Security enabled (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) and default privileges revoked from `PUBLIC`, `anon`, and `authenticated`.
+
+| Table             | Purpose                                                                          | Primary Key                  | Foreign Keys                                                                                                                                                | Key Columns & Constraints                                                                                                                                                                                                                                                                                            | Ownership & RLS                                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `profiles`        | User profile, hard safety rules, soft preferences                                | `user_id` (`uuid`)           | `user_id → auth.users(id)` (`ON DELETE CASCADE`)                                                                                                            | `city` (6 allowed), `diet` (`veg`/`jain`/`eggetarian`/`nonveg`), `allergens` (`text[]`, 7 canonical), `default_budget_paise > 0`, `address`, `latitude`/`longitude`, `is_eval_user`, `preferences jsonb` (`CHECK jsonb_typeof = 'object'`, Migration 7)                                                              | Owner `SELECT`/`INSERT` (`is_eval_user = false`), column-level `UPDATE` (incl. `preferences`, never `user_id`/`is_eval_user`) |
+| `restaurants`     | Catalogue restaurants (120 rows)                                                 | `id` (`text`, `^R[0-9]{3}$`) | None                                                                                                                                                        | `name`, `city`, `cuisine` (8 allowed), `description` (untrusted raw text), `lat`/`lng`, `rating 0..5`, `open_hours HH:MM-HH:MM`, `is_open`, `price_band 1..4`                                                                                                                                                        | Public read-only (`SELECT` to `anon`, `authenticated`); writes via `service_role` only                                        |
+| `dishes`          | Catalogue dishes (3,000 rows)                                                    | `id` (`text`, `^D[0-9]{4}$`) | `restaurant_id → restaurants(id)` (`ON DELETE RESTRICT`)                                                                                                    | `name` (no unique constraint—dataset has 882 duplicate names), `price_paise > 0`, `veg_type` (`veg`/`egg`/`nonveg`), `jain_friendly` (`CHECK not jain_friendly or veg_type = 'veg'`), `allergens` (`GIN` index), `spice_level 0..5`, `prep_minutes > 0`, `rating 0..5`, `is_available`, `UNIQUE (id, restaurant_id)` | Public read-only (`SELECT` to `anon`, `authenticated`); writes via `service_role` only                                        |
+| `carts`           | Active/converted/abandoned user carts                                            | `id` (`uuid`)                | `user_id → profiles(user_id)`, nullable `restaurant_id → restaurants(id)` (relaxed in Migration 6)                                                          | `status` (`active`/`converted`/`abandoned`), `version >= 1`, partial unique index `carts_one_active_per_user_idx` (`WHERE status = 'active'`)                                                                                                                                                                        | Owner `SELECT` only; all mutations via backend `service_role`                                                                 |
+| `cart_items`      | Line items inside a cart                                                         | `id` (`uuid`)                | `cart_id → carts(id)` (`CASCADE`), `(dish_id, restaurant_id) → dishes(id, restaurant_id)` (`RESTRICT`)                                                      | `quantity > 0`, `UNIQUE (cart_id, dish_id)`                                                                                                                                                                                                                                                                          | Owner `SELECT` only (via parent `carts.user_id`); mutations via `service_role`                                                |
+| `confirmations`   | Short-lived single-use checkout approvals                                        | `id` (`uuid`)                | `user_id → profiles(user_id)`, `cart_id → carts(id)`                                                                                                        | `cart_version >= 1`, `approved_total_paise > 0`, `checkout_snapshot jsonb`, `snapshot_hash`, `requires_high_value_approval`, `high_value_approved` (`CHECK not high_value_approved or requires_high_value_approval`), `expires_at > created_at`, `used_at`, `revoked_at`                                             | Owner `SELECT` only; creation/consumption/revocation via `service_role`                                                       |
+| `checkout_groups` | Parent record linking one confirmation to `1..N` restaurant orders (Migration 6) | `id` (`uuid`)                | `user_id → profiles(user_id)`, `confirmation_id → confirmations(id)` (`UNIQUE`)                                                                             | `status` (`PLACED`/`PARTIALLY_CANCELLED`/`CANCELLED`/`COMPLETED`), `subtotal_paise > 0`, `delivery_fee_paise >= 0`, `discount_paise >= 0`, `total_paise = subtotal + fee - discount`, `order_count >= 1`                                                                                                             | Owner `SELECT` only (`checkout_groups_select_own`); writes via `service_role`                                                 |
+| `orders`          | Per-restaurant customer orders                                                   | `id` (`uuid`)                | `user_id → profiles(user_id)`, `restaurant_id → restaurants(id)`, `confirmation_id → confirmations(id)`, nullable `checkout_group_id → checkout_groups(id)` | `status` (6 states), `UNIQUE (confirmation_id, restaurant_id)`, exact money equality check, `estimated_delivery_minutes > 0`, cancellation timestamp consistency check, `delivery_address_snapshot jsonb`                                                                                                            | Owner `SELECT` only; mutations via atomic RPCs (`service_role`)                                                               |
+| `order_items`     | Immutable historical line-item snapshots                                         | `id` (`uuid`)                | `order_id → orders(id)` (`CASCADE`), `dish_id → dishes(id)` (`RESTRICT`)                                                                                    | `dish_name_snapshot`, `unit_price_paise > 0`, `quantity > 0`                                                                                                                                                                                                                                                         | Owner `SELECT` only (via parent `orders.user_id`); writes via `service_role`                                                  |
+| `conversations`   | Persisted Genie chat threads                                                     | `id` (`uuid`)                | `user_id → profiles(user_id)` (`CASCADE`)                                                                                                                   | `title` (non-empty), `created_at`, `updated_at`                                                                                                                                                                                                                                                                      | Owner `SELECT`/`INSERT`/`UPDATE`/`DELETE`                                                                                     |
+| `messages`        | Ordered messages & metadata inside a chat                                        | `id` (`uuid`)                | `conversation_id → conversations(id)` (`CASCADE`)                                                                                                           | `role` (`user`/`assistant`/`tool`), `content`, `metadata jsonb` (tool traces, recs, metrics, soft-exception acknowledgements)                                                                                                                                                                                        | Owner `SELECT`/`INSERT`/`DELETE` (via parent `conversations.user_id`)                                                         |
+| `mcp_tokens`      | SHA-256 hashes of opaque MCP bearer tokens                                       | `id` (`uuid`)                | `user_id → profiles(user_id)` (`CASCADE`)                                                                                                                   | `label`, `token_hash` (`UNIQUE`, length 64), `token_prefix`, `expires_at > created_at`, `revoked_at`, `last_used_at`                                                                                                                                                                                                 | **Zero grants to `anon` and `authenticated`** (`service_role` only)                                                           |
+
+### Key Database Decisions
+
+- **Why PostgreSQL:** Enforces cross-table invariants declaratively (`CHECK`, composite FKs, partial unique indexes), supports transactional `FOR UPDATE` locking inside atomic RPCs, and ships built-in RLS + `GIN` indexes in Supabase.
+- **Integer paise:** All money is stored as `integer` paise (`100 paise = ₹1`) with `total_paise = subtotal_paise + delivery_fee_paise - discount_paise`, eliminating floating-point rounding drift.
+- **Historical snapshots:** `order_items` copies `dish_name_snapshot` and `unit_price_paise` at checkout so future menu edits never alter past receipts.
+- **Cart versioning & confirmation expiry:** Every cart mutation increments `carts.version`. `confirmations` bind `cart_id`, `cart_version`, `snapshot_hash`, `expires_at`, `used_at`, and `revoked_at`, preventing replay or stale-preview checkout.
+- **JSONB soft preferences:** Migration 7 (`20261227203000_profile_preferences.sql`) keeps flexible preferences in `profiles.preferences jsonb NOT NULL DEFAULT '{}'::jsonb` without disturbing hard-constraint columns (`diet`, `allergens`). The repository gracefully falls back if the column is absent on an older database.
+- **Concurrency & atomic rollback:** `place_order_atomic` and `place_multi_order_atomic` lock rows in deterministic order (`confirmations → carts → profiles → restaurants → dishes`) using `SECURITY INVOKER` and `set search_path = ''`. Unique indexes on `checkout_groups.confirmation_id` and `orders(confirmation_id, restaurant_id)` block duplicate concurrent checkouts (`[201, 409]`).
+- **Migration strategy:** All 7 migrations are strictly forward-only and non-destructive, tested in CI against isolated local PostgreSQL 17 with pgTAP (`70` planned assertions).
+
+---
+
+## 12. Architectural Trade-Offs
+
+| Decision                                                    | Benefit                                                                                                          | Disadvantage / Limitation                                                                            |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **TypeScript monorepo (`@twiggy/shared`, `server`, `web`)** | Single Zod v4 validation contract and shared approval classifier across client and server.                       | Slightly slower full installs/CI than a single package; requires building `@twiggy/shared` first.    |
+| **Shared commerce service layer (modular monolith)**        | Zero internal HTTP hops, identical guardrails for REST/MCP/Genie, easy ACID transactions.                        | Scaling backend compute scales REST, SSE, MCP, and Genie together as one unit.                       |
+| **REST + MCP coexistence**                                  | Web UI gets ergonomic REST/SSE endpoints while AI clients get standardized Streamable HTTP MCP.                  | Two thin adapter layers (`controllers/` and `mcp/tools/`) must stay aligned with shared services.    |
+| **PostgreSQL over document DB**                             | Strict constraints, composite FKs, RLS, `GIN` array checks, and multi-row atomic checkout RPCs.                  | Schema evolution requires reviewed forward-only SQL migrations.                                      |
+| **Stateless Streamable HTTP for MCP**                       | Horizontal scalability, no session registry leaks, instant revocation on every call.                             | Requires bearer tokens instead of cookies; OAuth 2.1 clients requiring discovery are unsupported.    |
+| **SSE for streaming & order tracking**                      | Works cleanly over standard HTTP/1.1 & proxies without WebSocket upgrade complexity.                             | Unidirectional server-to-client push (actions still use standard `POST` requests).                   |
+| **Gemini primary + Groq failover**                          | Cost-efficient fast tool calling (`gemini-3.5-flash-lite`) with circuit-breaker recovery (`openai/gpt-oss-20b`). | Provider latency varies (~7–13s discovery); failover is disallowed after state mutations.            |
+| **Browser-native Web Speech API**                           | Zero audio backend, zero storage/privacy footprint for raw audio, zero extra paid API.                           | Accuracy, Hinglish recognition, and mobile autoplay vary by browser and vendor.                      |
+| **Deterministic guardrails over prompt-only rules**         | Provably blocks allergens, wrong diet, closed restaurants, spoofed IDs, and unapproved high-value orders.        | More backend code to maintain; edge cases must be encoded explicitly.                                |
+| **Shared multi-restaurant cart → separate orders**          | Mirrors real delivery logistics (separate prep/ETA/cancellation per restaurant) under one checkout.              | More complex preview grouping and partial-cancellation status tracking.                              |
+| **Vercel + Render + Supabase Cloud**                        | Managed TLS, easy Git-based deploys, built-in Postgres Auth/RLS, minimal ops overhead.                           | Free/starter hosting cold starts add latency after idle periods; cross-region RTT adds ms per query. |

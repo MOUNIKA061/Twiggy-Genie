@@ -1,6 +1,6 @@
 # Twiggy Dataset Data Dictionary
 
-Inspected directly from `data/` (copied unchanged from `D:\1797832421911-twiggy_genie_v1\twiggy_genie_v1`).
+Inspected directly from `data/` (copied unchanged from the supplied competition dataset archive).
 
 ## Files Included
 

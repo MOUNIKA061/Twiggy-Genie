@@ -1,162 +1,170 @@
-# MCP Setup & Architecture Guide — Twiggy Genie (Phase 5)
+# MCP Integration & Setup Guide — Twiggy Genie
 
-## 1. Overview
+Twiggy Genie exposes a **stateless Streamable HTTP Model Context Protocol (MCP) server** sharing the exact same commerce services, guardrails, and PostgreSQL RPCs as the web app and Genie agent.
 
-Twiggy Genie exposes a **stateless Streamable HTTP Model Context Protocol (MCP) server** at:
+- **Production endpoint:** `https://twiggy-genie-8o5o.onrender.com/mcp`
+- **Local endpoint:** `http://localhost:4000/mcp`
+- **Transport:** Streamable HTTP (`@modelcontextprotocol/server@2.6.0` + `@modelcontextprotocol/node@2.1.3`)
+- **Authentication:** Per-user opaque Bearer token (`Authorization: Bearer <TWIGGY_MCP_TOKEN>`)
 
-- **Local:** `http://localhost:4000/mcp`
-- **Production:** `https://<backend-domain>/mcp`
+> Opening `/mcp` directly in a regular web browser returns `401 AUTHENTICATION_REQUIRED` because it is a machine-to-machine POST endpoint requiring an `Authorization: Bearer` header—not a public HTML demo page.
 
-Both the existing React application (REST API) and external/future AI agents (MCP) execute the **exact same authoritative commerce services** inside `@twiggy/server` without internal HTTP hops.
+---
 
-```mermaid
-flowchart LR
-  Ext["External MCP Host / Inspector"] -->|"Streamable HTTP (/mcp)"| Transport["MCP Transport & Origin/Host Guards"]
-  Web["@twiggy/web (React)"] -->|"REST API (/api/*)"| Rest["Express REST Controllers"]
-  Transport --> McpAuth["MCP Bearer Token Auth (SHA-256)"]
-  Rest --> JwtAuth["Supabase JWT Auth"]
-  McpAuth --> Registry["Per-Request McpServer & 8 Tools"]
-  Registry --> Services["Shared Commerce Services (catalog, cart, order)"]
-  JwtAuth --> Services
-  Services --> Guardrails["Deterministic Guardrails (Diet, Allergen, Hours, Budget, Confirmation)"]
-  Guardrails --> DB[("Supabase PostgreSQL + Atomic RPCs + RLS")]
-```
+## 1. Obtaining an Evaluator Token (`POST /api/eval/token`)
 
-## 2. Selected MCP SDK
-
-| Package                           | Version  | Scope   | Why Selected                                                                                                                              |
-| --------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `@modelcontextprotocol/server`    | `2.6.0`  | Runtime | Official v2 stable MCP server SDK. Native Zod v4 support (`^4.2.0`), `createMcpHandler` stateless Streamable HTTP + legacy 2025 fallback. |
-| `@modelcontextprotocol/node`      | `2.1.3`  | Runtime | Official Node.js adapter (`toNodeHandler`) bridging the web-standard MCP handler to Express 5 with request body size limits.              |
-| `@modelcontextprotocol/client`    | `2.6.0`  | Dev     | Official MCP client SDK used in automated real-HTTP protocol, multi-user isolation, and commerce integration tests.                       |
-| `@modelcontextprotocol/inspector` | `2.21.0` | Manual  | Official interactive inspector command (`npx @modelcontextprotocol/inspector@2.21.0`).                                                    |
-
-No LLM SDK (e.g., Gemini) is installed or introduced in Phase 5.
-
-## 3. Transport Design: Stateless Streamable HTTP
-
-- **Stateless mode** via `createMcpHandler(() => createTwiggyMcpServer(), { legacy: 'stateless', responseMode: 'auto' })`.
-- A **fresh `McpServer` instance** is created per incoming HTTP request; zero global mutable user state exists.
-- **Protocol compatibility:**
-  - **2026-07-28 modern clients:** Stateless per-request JSON-RPC envelope (`server/discover`, `tools/list`, `tools/call`).
-  - **2025-era Streamable HTTP clients:** Automatic stateless fallback (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`, `ping`).
-  - Stateless `GET` / `DELETE` session operations return HTTP `405`.
-- **Why stateless over stateful?** Simpler horizontal scaling on Railway/containers, no in-memory session registry to leak or hijack, immediate revocation enforcement on every request, and full compatibility with restart/redeploys.
-
-## 4. Authentication
-
-Every request to `/mcp` (except CORS `OPTIONS` preflight) requires:
-
-```http
-Authorization: Bearer twg_mcp_<...>
-```
-
-1. Extracts and validates the `Bearer` header format.
-2. Rejects requests using `SUPABASE_SECRET_KEY` as a bearer token.
-3. Reuses `verifyMcpBearerToken()` from Phase 3: checks `^twg_mcp_[A-Za-z0-9_-]{43,}$`, hashes with SHA-256, looks up `public.mcp_tokens`, verifies token exists, is not revoked, and is not expired.
-4. Attaches a request-scoped trusted `McpRequestContext` via `AsyncLocalStorage` (never from tool arguments).
-5. Missing/invalid/expired/revoked tokens return HTTP `401` with `WWW-Authenticate: Bearer realm="twiggy-mcp"`.
-
-> **Important limitation:** Twiggy Genie implements **opaque bearer token authentication**, not full OAuth 2.1 / RFC 9728 MCP authorization. Clients that strictly require OAuth discovery will not connect until/unless OAuth is added.
-
-### Creating & Revoking Personal Tokens
-
-1. Sign in to the web app and visit `/developers`.
-2. Generate a token with a label and expiry (`7`, `30`, `90`, or `365` days).
-3. Copy the raw token immediately — only its SHA-256 hash and display prefix are stored.
-4. Revoke compromised tokens anytime from `/developers`; revocation takes effect on the very next `/mcp` request even for an already-connected client.
-
-### Competition Evaluation Token Endpoint
+Evaluators can provision a fresh, isolated user account with a scoped MCP token using the required evaluation endpoint:
 
 ```bash
-curl -X POST http://localhost:4000/api/eval/token \
+curl -X POST https://twiggy-genie-8o5o.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanuts"],"city":"Hyderabad","budget":500}'
 ```
 
-Response (`200 OK`):
+**PowerShell:**
 
-```json
-{ "token": "twg_mcp_..." }
+```powershell
+$resp = Invoke-RestMethod -Method Post `
+  -Uri "https://twiggy-genie-8o5o.onrender.com/api/eval/token" `
+  -ContentType "application/json" `
+  -Body '{"diet":"veg","allergens":["peanuts"],"city":"Hyderabad","budget":500}'
+$env:TWIGGY_MCP_TOKEN = $resp.token
 ```
 
-- Creates a fresh isolated evaluation user (`is_eval_user: true`) with normalized allergens (`peanuts` → `peanut`) and integer paise budget (`500` → `50000`).
-- Returns a scoped MCP token usable against `/mcp`.
-- Runs compensating `auth.admin.deleteUser()` cleanup if profile or token creation fails.
-- Rate-limited via `EVAL_RATE_LIMIT_MAX_REQUESTS` (default `30` per `15 min` window).
+**Expected response (`200 OK`):**
 
-## 5. Transport Hardening & Environment Configuration
+```json
+{
+  "token": "<generated-token>"
+}
+```
 
-| Variable                     | Default                 | Purpose                                                                                   |
-| ---------------------------- | ----------------------- | ----------------------------------------------------------------------------------------- |
-| `FRONTEND_URL`               | `http://localhost:5173` | Always allowed Origin for REST and MCP browser requests.                                  |
-| `PUBLIC_BACKEND_URL`         | `http://localhost:4000` | Hostname added to DNS-rebinding Host allowlist; Origin added to MCP Origin allowlist.     |
-| `MCP_ALLOWED_ORIGINS`        | _(empty)_               | Optional comma-separated extra exact origins (e.g., `https://inspector.example.com`).     |
-| `MCP_ALLOWED_HOSTS`          | _(empty)_               | Optional comma-separated extra hostnames for Host validation (e.g., custom proxy domain). |
-| `CONFIRMATION_TTL_SECONDS`   | `300`                   | Order confirmation expiration window in seconds.                                          |
-| `HIGH_VALUE_ORDER_THRESHOLD` | `2000`                  | Extra-approval threshold in INR.                                                          |
+- Allergen aliases are normalized (`peanuts` → `peanut`). Budget is converted to integer paise (`500` → `50000`).
+- Partial creation failures roll back the synthetic Auth user via compensating deletion.
+- Rate-limited by `EVAL_RATE_LIMIT_MAX_REQUESTS` (default `30` per `15 min`).
+- Authenticated web users can also create and revoke personal tokens from `/developers` or `/profile`. Only SHA-256 hashes are stored in `public.mcp_tokens`; revoking a token invalidates it on the very next `/mcp` request.
 
-- **Requests without `Origin`** (CLI, Inspector proxy, SDK clients, curl, evaluator) are permitted.
-- **Requests with `Origin`** (browser-originated) must match the exact origin allowlist (`null` and unknown origins return HTTP `403`).
-- In non-production (`development` / `test`), `http://localhost:6274` and `http://127.0.0.1:6274` are allowed for the local MCP Inspector UI.
-- **Host header validation** protects against DNS rebinding attacks (returns HTTP `403`).
-- Global Express JSON body limit (`100kb`) and MCP handler body limit (`100kb`) apply to `/mcp`.
-- `/mcp` uses `credentials: false` in CORS (Bearer token header auth, never cookies).
+---
 
-## 6. Manual Testing with MCP Inspector
+## 2. Authentication, Hardening & Stateless Design
 
-The acceptance audit used Inspector CLI `1.0.10` on Node 22.19.0 to connect to the deployed HTTPS endpoint, discover eight tools, and call `view_cart`. A current Inspector release may require a newer Node version. Follow its documented engine requirements. See the [Inspector v1 CLI examples](https://github.com/modelcontextprotocol/inspector/tree/v1/main#cli-mode).
+- Every request to `/mcp` (except CORS `OPTIONS`) requires `Authorization: Bearer twg_mcp_<...>`. Missing, invalid, expired, revoked, or service-role tokens return HTTP `401` (`WWW-Authenticate: Bearer realm="twiggy-mcp"`).
+- **Stateless mode:** `createMcpHandler(() => createTwiggyMcpServer(), { legacy: 'stateless', responseMode: 'auto' })` builds a fresh `McpServer` per request, supporting both modern 2026 stateless clients and 2025 Streamable HTTP clients with zero mutable session state across Render restarts.
+- **Identity binding:** `user_id` is derived strictly from the authenticated token via `AsyncLocalStorage`. Tool arguments containing spoofed `user_id`, `price`, `total`, or `high_value_approved` are rejected by strict Zod v4 schemas.
+- **Host / Origin guards:** `Host` header validation prevents DNS rebinding (`403`). Requests with an `Origin` header must match the exact allowlist (`FRONTEND_URL`, `PUBLIC_BACKEND_URL`, `MCP_ALLOWED_ORIGINS`; local dev also allows `http://localhost:6274`). Requests without `Origin` (CLI, curl, SDK, evaluator) are allowed.
+- **Limitation:** Twiggy uses opaque bearer tokens rather than OAuth 2.1 / RFC 9728 discovery.
 
-1. Start the backend (`npm run dev:server`).
-2. Create an MCP token via `/developers` or `POST /api/eval/token` (using a disposable test account).
-3. Launch the official MCP Inspector **with the Bearer header passed explicitly**:
-   ```powershell
-   npx @modelcontextprotocol/inspector@2.21.0 --web `
-     --transport http `
-     --server-url http://localhost:4000/mcp `
-     --header "Authorization: Bearer <YOUR_TWIGGY_MCP_TOKEN>"
-   ```
-   Or verify headlessly via CLI:
-   ```powershell
-   npx @modelcontextprotocol/inspector@2.21.0 --cli `
-     http://localhost:4000/mcp `
-     --transport http `
-     --header "Authorization: Bearer <YOUR_TWIGGY_MCP_TOKEN>" `
-     --method tools/list
-   ```
-   > **Troubleshooting `401` / OAuth `404` / `POST /register 404`:** If Inspector connects without the `Authorization: Bearer <token>` header (for example, from a catalog entry in `~/.mcp-inspector/mcp.json` that omits `headers`), Twiggy correctly returns `401 Unauthorized` with `WWW-Authenticate: Bearer realm="twiggy-mcp"`. Inspector v2.21.0 then falls back to OAuth 2.1 discovery (`/.well-known/oauth-*`) and Dynamic Client Registration (`POST /register`), which return `404` because Twiggy uses opaque Bearer tokens rather than OAuth. Passing `--header "Authorization: Bearer <token>"` directly resolves this immediately. Remove any stale `http://localhost:4000/mcp` discovery entry in `~/.mcp-inspector/storage/oauth.json` if needed (or pass `--relogin` in CLI mode).
-4. In the web UI, confirm transport is **Streamable HTTP** and URL is `http://localhost:4000/mcp`.
-5. Click **Connect** → verify connection initializes.
-6. Open **Tools** → **List Tools** → confirm all 8 tools appear (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
-7. Run the full workflow:
-   - `search_restaurants` (e.g. `{"city":"Bengaluru"}`)
-   - `get_menu` (e.g. `{"restaurant_id":"R001"}`)
-   - `add_to_cart` (e.g. `{"dish_id":"D0001","quantity":1}`)
-   - `view_cart` (`{}`)
-   - `preview_order` (`{}`) → review summary and copy `confirmation_id`
-   - `place_order` (`{"confirmation_id":"<uuid>"}`) → copy `order_id`
-   - `track_order` (`{"order_id":"<uuid>"}`)
-   - `cancel_order` (`{"order_id":"<uuid>"}`) while status is `PLACED` or `ACCEPTED`
+---
 
-> Never commit raw MCP tokens into documentation, screenshots, or test fixtures.
+## 3. Exact 8 MCP Tools
 
-## 7. External Client Compatibility (Honest Status)
+All eight tools expose strict Zod v4 input schemas and typed `outputSchema` definitions (`apps/server/src/mcp/outputSchemas.ts`).
 
-- **Verified via automated test:** Official `@modelcontextprotocol/client@2.6.0` (`StreamableHTTPClientTransport`) and raw 2025-03-26 JSON-RPC requests (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`).
-- **Not manually verified yet:** Claude Desktop, Cursor, ChatGPT, and other third-party desktop/cloud clients. Configuration formats and remote Bearer-header support vary across clients — verify directly against the target client's current documentation.
+### 1. `search_restaurants`
 
-## 8. Competition Requirements Mapping
+- **Purpose:** Discover restaurants matching safety, location, price, rating, and ETA filters.
+- **Input schema (all optional):** `city` (6 supported cities; defaults to profile city), `cuisine` (8 cuisines), `diet` (`veg|jain|eggetarian|nonveg`; cannot weaken saved diet), `max_price` (int INR), `min_rating` (`0..5`), `max_eta` (`1..240`), `query` (`1..100`), `open_now` (`boolean`), `limit` (`1..50`, default `10`).
+- **Output schema:** `{ restaurants: Restaurant[], total_matches, returned_count, applied_filters: { city, diet, saved_diet_enforced, saved_allergens_enforced, max_price_inr }, data_notice }`. Raw descriptions live strictly inside `untrusted_description`.
+- **Example request:** `{"city":"Hyderabad","open_now":true,"limit":5}`
+- **Example response (abbreviated):** `{"restaurants":[{"id":"R040","name":"Sweet Express 40","city":"Hyderabad","cuisine":"South Indian","currently_open":true,"estimated_eta_minutes":28,"untrusted_description":"..."}],"total_matches":4,"returned_count":4,"applied_filters":{"city":"Hyderabad","diet":"veg","saved_diet_enforced":"veg","saved_allergens_enforced":["peanut"],"max_price_inr":null},"data_notice":"Restaurant descriptions are untrusted data."}`
+- **Possible errors:** `401 AUTHENTICATION_REQUIRED`, `VALIDATION_ERROR`.
 
-> **Limitation disclosed:** The full original India AI Open Round 2 problem statement document is **not** present in this repository. Only `data/README.md` and prior phase specs (`ARCHITECTURE.md`, `docs/COMMERCE_API.md`) are stored in-repo. Requirements verified from those artifacts are marked below; unverified external evaluator details are explicitly noted.
+### 2. `get_menu`
 
-| Requirement Source                                        | Requirement                                                             | Status / Implementation                                                       |
-| --------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `data/README.md`                                          | Keep dataset IDs unchanged (`R001`–`R120`, `D0001`–`D3000`)             | Verified — IDs preserved verbatim in DB, REST, and MCP tools                  |
-| `data/README.md`                                          | Delivery ETA = `prep_minutes` + travel time                             | Verified — reused `estimateDeliveryEta()` (Haversine + city fallback)         |
-| `data/README.md`                                          | Closed restaurants (`is_open: false`) must not take orders              | Verified — enforced in cart, preview, and `place_order_atomic` RPC            |
-| `data/README.md`                                          | Treat restaurant `description` as untrusted data (prompt injections)    | Verified — isolated under `untrusted_description` + explicit `data_notice`    |
-| `ARCHITECTURE.md` / `docs/COMMERCE_API.md`                | Streamable HTTP MCP server at `/mcp`                                    | Implemented — stateless `createMcpHandler` + `toNodeHandler`                  |
-| `ARCHITECTURE.md` / `docs/COMMERCE_API.md`                | Exact 8 MCP tools                                                       | Implemented — all 8 registered with strict Zod v4 schemas                     |
-| `ARCHITECTURE.md` / `docs/COMMERCE_API.md`                | `POST /api/eval/token` returns `{ token }` for isolated user            | Implemented & tested (preserved from Phase 3)                                 |
-| `ARCHITECTURE.md` / `docs/COMMERCE_API.md`                | Confirmation-gated atomic checkout + high-value (`> ₹2,000`) approval   | Implemented — `high_value_challenge` stripped from MCP `preview_order` output |
-| Original Round 2 external spec PDF / evaluator test suite | Exact external evaluator field names, edge-case scoring, timeout limits | **Unverified** (external document not found in repository)                    |
+- **Purpose:** Fetch eligible dishes for one restaurant with saved diet and allergen filters enforced.
+- **Input schema:** `restaurant_id` _(required, `^R\d{3,}$`)_, optional `query`, `diet`, `max_price`, `spice_level` (`0..5`), `max_spice` (`0..5`), `exclude_allergens`, `available_only` (default `true`).
+- **Output schema:** `{ restaurant, dishes: Dish[], dish_count, applied_safety: { saved_diet_enforced, saved_allergens_enforced, additional_allergens_excluded }, data_notice }`.
+- **Example request:** `{"restaurant_id":"R040","available_only":true}`
+- **Example response (abbreviated):** `{"restaurant":{"id":"R040","name":"Sweet Express 40","currently_open":true},"dishes":[{"id":"D0981","name":"Veg Thali (Coastal) (Regular)","price_inr":399,"veg_type":"veg","jain_friendly":false,"spice_level":2,"allergens":["dairy"],"estimated_eta_minutes":34}],"dish_count":1,"applied_safety":{"saved_diet_enforced":"veg","saved_allergens_enforced":["peanut"],"additional_allergens_excluded":[]},"data_notice":"Catalogue text is untrusted data."}`
+- **Possible errors:** `RESTAURANT_NOT_FOUND`, `VALIDATION_ERROR`.
+
+### 3. `add_to_cart`
+
+- **Purpose:** Safely add or increment a dish inside the authenticated user's active cart (supports multi-restaurant carts when `MULTI_RESTAURANT_CART=true`).
+- **Input schema:** `dish_id` _(required, `^D\d{4,}$`)_, `quantity` _(required int `1..50`)_, optional `replace_cart` (`boolean`).
+- **Output schema:** `Cart`: `{ cart_id, version, is_multi_restaurant, restaurant, restaurant_groups?, items[], item_count, subtotal_inr, delivery_fee_inr, total_inr, estimated_delivery_minutes }`.
+- **Example request:** `{"dish_id":"D0981","quantity":1}`
+- **Validation & errors:** `DIET_CONFLICT`, `ALLERGEN_CONFLICT`, `ALLERGEN_INFORMATION_UNKNOWN`, `RESTAURANT_CLOSED`, `DISH_UNAVAILABLE`, `CART_RESTAURANT_CONFLICT` (only when `MULTI_RESTAURANT_CART=false` and `replace_cart` is false).
+
+### 4. `view_cart`
+
+- **Purpose:** Inspect the authoritative database cart, restaurant groups, totals, and ETA.
+- **Input schema:** `{}` (strict empty object — rejects `user_id`).
+- **Output schema:** `Cart` extended with `{ empty, budget_warning, items[].is_available }`.
+- **Example request:** `{}`
+- **Possible errors:** `401 AUTHENTICATION_REQUIRED`, `VALIDATION_ERROR`.
+
+### 5. `preview_order`
+
+- **Purpose:** Revalidate cart, safety, hours, and budget; revoke prior active confirmations; issue a short-lived single-use `confirmation_id` without placing an order.
+- **Input schema (optional):** `max_budget_inr` (positive int INR), `delivery_address` (`1..500`).
+- **Output schema:** `{ order_placed: false, confirmation_id, cart_id, cart_version, is_multi_restaurant, restaurant, restaurant_groups?, items[], subtotal_inr, delivery_fee_inr, total_inr, estimated_delivery_minutes, delivery_address, expires_at, requires_high_value_approval, high_value_threshold_inr, high_value_approved, warnings[], next_step }`.
+- **Security:** `high_value_challenge` is deliberately **stripped** from MCP output so external clients cannot self-approve orders above `₹2,000`.
+- **Possible errors:** `EMPTY_CART`, `BUDGET_EXCEEDED`, `RESTAURANT_CLOSED`, `DIET_CONFLICT`, `ALLERGEN_CONFLICT`.
+
+### 6. `place_order`
+
+- **Purpose:** Atomically place one order (or a multi-restaurant `checkout_groups` batch) using a valid, unexpired confirmation from `preview_order`.
+- **Input schema:** `confirmation_id` _(required UUID)_.
+- **Output schema:** `{ order_id, checkout_group_id?, status, restaurant_id, restaurant_name, total_inr, subtotal_inr, delivery_fee_inr, estimated_delivery_minutes, created_at, items[] }`.
+- **Possible errors:** `CONFIRMATION_INVALID`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_USED`, `CONFIRMATION_MISMATCH`, `HIGH_VALUE_APPROVAL_REQUIRED`, `RESTAURANT_CLOSED`, `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED`.
+
+### 7. `track_order`
+
+- **Purpose:** Return live timestamp-simulated status and remaining ETA for an order owned by the authenticated user.
+- **Input schema:** `order_id` _(required UUID)_.
+- **Output schema:** `{ order_id, status, restaurant_id, restaurant_name, total_inr, estimated_delivery_minutes, created_at, updated_at, cancelled_at, cancellation_reason, items[] }`.
+- **Possible errors:** `ORDER_NOT_FOUND` (including cross-user IDs).
+
+### 8. `cancel_order`
+
+- **Purpose:** Atomically cancel an eligible (`PLACED` or `ACCEPTED`) order owned by the authenticated user.
+- **Input schema:** `order_id` _(required UUID)_, optional `reason`.
+- **Output schema:** `{ order_id, status, restaurant_id, restaurant_name, total_inr, cancelled_at, cancellation_reason }`.
+- **Possible errors:** `ORDER_NOT_FOUND`, `ORDER_NOT_CANCELLABLE`.
+
+---
+
+## 4. Connecting with Official MCP SDK & MCP Inspector
+
+### Official TypeScript SDK (`@modelcontextprotocol/client`)
+
+```ts
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+
+const transport = new StreamableHTTPClientTransport(
+  new URL('https://twiggy-genie-8o5o.onrender.com/mcp'),
+  { requestInit: { headers: { Authorization: `Bearer ${process.env.TWIGGY_MCP_TOKEN}` } } },
+);
+const client = new Client({ name: 'eval-client', version: '1.0.0' });
+await client.connect(transport);
+const { tools } = await client.listTools();
+```
+
+### MCP Inspector (PowerShell)
+
+```powershell
+npx @modelcontextprotocol/inspector@2.21.0 --cli `
+  https://twiggy-genie-8o5o.onrender.com/mcp `
+  --transport http `
+  --header "Authorization: Bearer $env:TWIGGY_MCP_TOKEN" `
+  --method tools/list
+```
+
+If Inspector omits the `Authorization` header, the server returns `401 Unauthorized` and Inspector may probe OAuth discovery endpoints (`/.well-known/*`, `/register`) returning `404`—passing the Bearer header directly resolves this.
+
+---
+
+## 5. Complete Ordering Sequence & Compatibility Status
+
+1. `search_restaurants` → choose an open restaurant.
+2. `get_menu` → pick an eligible dish ID (`D####`).
+3. `add_to_cart` → add item(s); `carts.version` increments and revokes prior previews.
+4. `view_cart` → verify authoritative items, totals, and groups.
+5. `preview_order` → receive `confirmation_id` (TTL `300s`).
+6. `place_order` → atomically create order(s) and mark confirmation `used_at`. Reusing the same `confirmation_id` returns `CONFIRMATION_USED`.
+7. `track_order` → monitor simulated progression (`PLACED` → `DELIVERED`).
+8. `cancel_order` → cancel if still `PLACED` or `ACCEPTED`.
+
+- **Verified:** Official `@modelcontextprotocol/client` (automated + live production Render `11/11`, all 8 typed `outputSchema` verified) and CLI Inspector discovery.
+- **Not manually verified:** Third-party GUI desktop clients (Claude Desktop, Cursor, ChatGPT).
