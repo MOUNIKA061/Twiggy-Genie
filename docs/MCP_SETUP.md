@@ -105,6 +105,8 @@ Response (`200 OK`):
 
 ## 6. Manual Testing with MCP Inspector
 
+The acceptance audit used Inspector CLI `1.0.10` on Node 22.19.0 to connect to the deployed HTTPS endpoint, discover eight tools, and call `view_cart`. A current Inspector release may require a newer Node version. Follow its documented engine requirements. See the [Inspector v1 CLI examples](https://github.com/modelcontextprotocol/inspector/tree/v1/main#cli-mode).
+
 1. Start the backend (`npm run dev:server`).
 2. Create an MCP token via `/developers` or `POST /api/eval/token` (using a disposable test account).
 3. Launch the official MCP Inspector **with the Bearer header passed explicitly**:

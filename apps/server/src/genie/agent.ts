@@ -14,7 +14,11 @@ import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
 import { assertDishSafe } from '../guardrails/dietAllergen.js';
 import { evaluateRestaurantAvailability } from '../guardrails/openingHours.js';
-import { findDishById, findRestaurantById } from '../repositories/catalog.repository.js';
+import {
+  findDishById,
+  findRestaurantById,
+  listAllRestaurants,
+} from '../repositories/catalog.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import {
   addCartItem,
@@ -37,6 +41,7 @@ import {
   isCasualSmallTalk,
   isClearCartIntent,
   isConversationRecallQuery,
+  parseNamedOrderRestaurant,
 } from './intentRouter.js';
 import { loadActivePendingApproval } from './approvalController.js';
 import {
@@ -1383,7 +1388,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     nowFn(),
   );
 
-  // Small helper for deterministic 0-token preference/profile replies.
+  // Small helper for local turns which need no provider or commerce tools.
   const emitLocalGovernanceReply = async (
     replyText: string,
     modelTag: string,
@@ -1405,7 +1410,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       provider: 'fast_path',
       fallback_used: false,
       model: modelTag,
-      pricing_note: 'Deterministic profile/preference governance (zero LLM tokens used).',
+      pricing_note: 'Deterministic response (zero LLM tokens used).',
     };
     const saved = await appendConversationMessage(
       adminClient,
@@ -1499,6 +1504,34 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       });
       return;
     }
+  }
+
+  const restaurantRequest = parseNamedOrderRestaurant(effectiveUserMessage);
+  let requestedRestaurant: { id: string; name: string } | undefined;
+  if (restaurantRequest) {
+    const target = restaurantRequest.toLowerCase().replace(/\s+/g, ' ');
+    const matches = (await listAllRestaurants(adminClient)).filter(
+      (restaurant) =>
+        (!profile?.city || profile.city === restaurant.city) &&
+        (restaurant.id.toLowerCase() === target ||
+          restaurant.name.trim().toLowerCase().replace(/\s+/g, ' ') === target),
+    );
+    if (matches.length !== 1) {
+      await emitLocalGovernanceReply(
+        'I couldn’t match that restaurant in your delivery city. Which restaurant did you mean?',
+        'deterministic-restaurant-clarification',
+      );
+      return;
+    }
+    const match = matches[0]!;
+    if (!evaluateRestaurantAvailability(match, nowFn()).currentlyOpen) {
+      await emitLocalGovernanceReply(
+        'That restaurant is closed right now. Would you like me to look for another restaurant?',
+        'deterministic-restaurant-unavailable',
+      );
+      return;
+    }
+    requestedRestaurant = { id: match.id, name: match.name };
   }
 
   const lastRecommendations = extractLastRecommendations(detail.messages);
@@ -1598,6 +1631,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       toolScope,
       activeConstraints,
       requestedCuisine: inferExplicitCuisine(effectiveUserMessage),
+      ...(requestedRestaurant ? { requestedRestaurant } : {}),
       lifecycleOptions: lifecycleOpts,
     });
 

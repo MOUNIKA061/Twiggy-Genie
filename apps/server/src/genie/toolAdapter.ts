@@ -14,6 +14,7 @@ import {
 } from '@twiggy/shared';
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { z } from 'zod';
+import { findDishById } from '../repositories/catalog.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import {
   addCartItem,
@@ -131,6 +132,7 @@ export interface BuildGenieToolsOptions {
   /** Explicit constraints from the active user turn/conversation. These outrank model guesses. */
   activeConstraints?: PersistedUserConstraints;
   requestedCuisine?: Cuisine | null;
+  requestedRestaurant?: { id: string; name: string };
   lifecycleOptions?: OrderLifecycleOptions;
 }
 
@@ -429,6 +431,20 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
 
         const meta = recordStart(name, args);
         try {
+          if (options.requestedRestaurant && (name === 'get_menu' || name === 'add_to_cart')) {
+            const actualRestaurant =
+              name === 'get_menu'
+                ? args.restaurant_id
+                : typeof args.dish_id === 'string'
+                  ? (await findDishById(adminClient, args.dish_id))?.restaurant_id
+                  : undefined;
+            if (actualRestaurant !== options.requestedRestaurant.id) {
+              const message =
+                'This item or menu is from a different restaurant. Ask before switching.';
+              recordEnd(meta, name, false, message, 'REQUESTED_RESTAURANT_MISMATCH');
+              return { error: 'REQUESTED_RESTAURANT_MISMATCH', message };
+            }
+          }
           if (MUTATING_TOOLS.has(name)) {
             state.hasMutatedState = true;
           }
@@ -614,6 +630,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             {
               ...(profile?.city ? { city: profile.city } : {}),
               ...(effectiveCuisine ? { cuisine: effectiveCuisine } : {}),
+              ...(options.requestedRestaurant ? { q: options.requestedRestaurant.name } : {}),
               ...(effectiveDiet ? { diet: effectiveDiet } : {}),
               open_now: true,
               page: 1,
@@ -631,6 +648,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
           );
 
           const targetRestaurants = searchRes.restaurants
+            .filter((r) => !options.requestedRestaurant || r.id === options.requestedRestaurant.id)
             .filter((r) => !args.exclude_restaurant_id || r.id !== args.exclude_restaurant_id)
             .slice(0, requestedCategory === 'dessert' ? 6 : 4);
 

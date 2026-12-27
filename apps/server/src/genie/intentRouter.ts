@@ -54,6 +54,17 @@ export function isClearCartIntent(message: string): boolean {
   return /^(?:please\s+)?(?:clear|empty|wipe|reset)\s+(?:my\s+|the\s+)?cart[.!?]*$/.test(m);
 }
 
+/** Resolve a directly named ordering destination before allowing cart changes. */
+export function parseNamedOrderRestaurant(message: string): string | null {
+  const match = /^(?:please\s+)?order\s+from\s+([^,!?]{2,80})(?:[,!?.]|$)/i.exec(message.trim());
+  return (
+    match?.[1]
+      ?.trim()
+      .replace(/^["“]|[."”]+$/g, '')
+      .trim() || null
+  );
+}
+
 /**
  * Resolves simple conversational replies directly in memory (0 LLM tokens, 0 MCP calls).
  */

@@ -19,6 +19,11 @@ describe('Phase 8 instant fast paths & multi-restaurant migration invariants', (
   it.each([
     ['Hey Genie!', 'deterministic-greeting', 'I’m Genie'],
     ['Something nice', 'deterministic-clarification', 'a full meal, a snack, or something sweet?'],
+    [
+      'Order from Unknown Kitchen, whatever they recommend.',
+      'deterministic-restaurant-clarification',
+      'Which restaurant did you mean?',
+    ],
   ])('handles "%s" deterministically with zero LLM tokens', async (message, model, reply) => {
     const store = seedMcpCommerceStore();
     const adminClient = createInMemoryCommerceClient(store);
@@ -53,6 +58,7 @@ describe('Phase 8 instant fast paths & multi-restaurant migration invariants', (
     expect(res.text).toContain(model);
     expect(res.text).toContain(reply);
     expect(res.text).toContain('"input_tokens":0');
+    expect(store.cartItems.size).toBe(0);
   });
 
   it('ships forward-only multi-restaurant migration with checkout_groups, RLS, atomic RPC, and pgTAP tests', () => {

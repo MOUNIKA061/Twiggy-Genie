@@ -2,6 +2,10 @@
 
 This document records actual AI assistance used during development.
 
+## Acceptance audit (2026-12-27)
+
+Codex inspected the source and deployment-facing contracts, added focused regressions, ran clean builds and live evaluations, and checked real SDK/Inspector and headless Chrome flows using disposable accounts. The live MCP run revealed a missing order-group database projection that the original test double masked. The live intent grader was tightened so a nonempty reply or question cannot by itself earn task success. CI, PostgreSQL and Docker workflow evidence is tied to the tested source SHA. Real inbox delivery and physical microphone behavior were outside the available evidence.
+
 ## Phase 1 — Foundation & Application Shell (2026-12-24)
 
 ### Task Performed
