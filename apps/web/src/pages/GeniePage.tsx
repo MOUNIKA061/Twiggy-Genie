@@ -45,7 +45,6 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
   const [mobileTab, setMobileTab] = useState<'chat' | 'history' | 'cart'>('chat');
   const [cartExpanded, setCartExpanded] = useState(false);
   const sentPromptRef = useRef<string | null>(null);
-  const autoStartRef = useRef(false);
   const hasCartItems = (cartState.cart?.item_count ?? 0) > 0;
   const showDesktopCart = hasCartItems || cartExpanded || Boolean(genie.pendingApproval);
 
@@ -55,15 +54,6 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
     sentPromptRef.current = prompt;
     void genie.sendMessage(prompt);
   }, [searchParams, genie]);
-
-  useEffect(() => {
-    if (!isLiveRoute || searchParams.get('start') !== '1' || autoStartRef.current || voice.isOpen)
-      return;
-    autoStartRef.current = true;
-    // The explicit Ask Genie click is the initiating user interaction. If the browser does
-    // not preserve that activation across navigation, the Start talking control remains visible.
-    void voice.startSession();
-  }, [isLiveRoute, searchParams, voice]);
 
   const handleSelectConversation = (id: string) => {
     if (voice.isOpen) voice.endSession();
@@ -101,6 +91,7 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
         messages={genie.messages}
         state={voice.state}
         audioLevel={voice.audioLevel}
+        needsUserResume={voice.needsUserResume}
         language={voice.language}
         isOpen={voice.isOpen}
         isMicMuted={voice.isMicMuted}
@@ -114,6 +105,7 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
         pendingApproval={genie.pendingApproval}
         isApproving={genie.isApproving}
         onStart={() => void voice.startSession()}
+        onResume={voice.resumeSession}
         onEnd={voice.endSession}
         onInterrupt={voice.interrupt}
         onToggleMic={voice.toggleMicMute}
@@ -250,7 +242,7 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
                 navigate(
                   genie.activeConversationId
                     ? `/genie/live/${genie.activeConversationId}`
-                    : '/genie/live?start=1',
+                    : '/genie/live',
                 )
               }
             />

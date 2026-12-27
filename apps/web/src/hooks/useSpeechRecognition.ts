@@ -5,6 +5,7 @@ import {
   type SpeechRecognitionEventLike,
   type SpeechRecognitionLike,
 } from '../types/speech.d.js';
+import { voiceDiagnostic } from '../lib/voiceDiagnostics.js';
 
 export interface FinalTranscriptPayload {
   transcript: string;
@@ -16,6 +17,7 @@ export interface UseSpeechRecognitionOptions {
   onFinalTranscript: (payload: FinalTranscriptPayload) => void;
   onInterimTranscript?: (transcript: string) => void;
   onError?: (code: string, message: string) => void;
+  onListeningChange?: (isListening: boolean) => void;
   silenceMs?: number;
 }
 
@@ -32,6 +34,10 @@ function mapSpeechError(code: string): string {
       return 'No speech detected.';
     case 'aborted':
       return 'Listening stopped.';
+    case 'restart_failed':
+      return 'Listening paused. Tap Continue Talking to resume.';
+    case 'start_failed':
+      return 'Could not start listening. Tap Start Talking again, or use text chat.';
     default:
       return `Speech recognition error (${code}).`;
   }
@@ -45,14 +51,24 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const activeRef = useRef(false);
   const pendingFinalRef = useRef<string>('');
+  const latestInterimRef = useRef<string>('');
   const lastConfidenceRef = useRef<number | undefined>(undefined);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transientRetriesRef = useRef(0);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const optionsRef = useRef(options);
 
   useEffect(() => {
     optionsRef.current = options;
   });
+
+  useEffect(() => {
+    voiceDiagnostic('recognition_capability', {
+      supported,
+      secureContext: typeof window !== 'undefined' && window.isSecureContext,
+      mediaDevices: typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices),
+    });
+  }, [supported]);
 
   const clearSilenceTimer = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -65,23 +81,35 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
     clearSilenceTimer();
     const text = pendingFinalRef.current.trim();
     if (!text) return;
+    if (latestInterimRef.current.trim()) return;
     const confidence = lastConfidenceRef.current;
     pendingFinalRef.current = '';
+    latestInterimRef.current = '';
     lastConfidenceRef.current = undefined;
     setInterimTranscript('');
+    voiceDiagnostic('final_transcript', {
+      characters: text.length,
+      hasConfidence: confidence !== undefined,
+    });
     optionsRef.current.onFinalTranscript({ transcript: text, confidence });
   }, [clearSilenceTimer]);
 
   const stop = useCallback(() => {
     activeRef.current = false;
     clearSilenceTimer();
+    if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+    restartTimerRef.current = null;
     pendingFinalRef.current = '';
+    latestInterimRef.current = '';
     lastConfidenceRef.current = undefined;
     const rec = recRef.current;
     recRef.current = null;
     if (rec) {
       rec.onstart = null;
       rec.onend = null;
+      rec.onaudiostart = null;
+      rec.onaudioend = null;
+      rec.onspeechstart = null;
       rec.onresult = null;
       rec.onerror = null;
       rec.onspeechend = null;
@@ -93,6 +121,8 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
     }
     setIsListening(false);
     setInterimTranscript('');
+    optionsRef.current.onListeningChange?.(false);
+    voiceDiagnostic('recognition_stopped');
   }, [clearSilenceTimer]);
 
   const start = useCallback(() => {
@@ -120,7 +150,12 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
     rec.onstart = () => {
       if (!activeRef.current) return;
       setIsListening(true);
+      optionsRef.current.onListeningChange?.(true);
+      voiceDiagnostic('recognition_started');
     };
+    rec.onaudiostart = () => voiceDiagnostic('recognition_audio_started');
+    rec.onaudioend = () => voiceDiagnostic('recognition_audio_ended');
+    rec.onspeechstart = () => voiceDiagnostic('speech_detected');
 
     rec.onresult = (event: SpeechRecognitionEventLike) => {
       if (!activeRef.current) return;
@@ -143,6 +178,7 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
         }
       }
 
+      latestInterimRef.current = interim;
       setInterimTranscript(interim);
       optionsRef.current.onInterimTranscript?.(interim);
 
@@ -159,21 +195,24 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
     };
 
     rec.onspeechend = () => {
+      voiceDiagnostic('speech_ended');
       if (!activeRef.current) return;
-      if (pendingFinalRef.current.trim()) {
-        flushPendingFinal();
+      if (pendingFinalRef.current.trim() && !silenceTimerRef.current) {
+        silenceTimerRef.current = setTimeout(flushPendingFinal, 450);
       }
     };
 
     rec.onerror = (event: SpeechRecognitionErrorEventLike) => {
       if (!activeRef.current) return;
       const code = event.error || 'unknown';
+      voiceDiagnostic('recognition_error', { code });
       if (code === 'no-speech' || code === 'aborted') {
         return;
       }
       if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'audio-capture') {
         activeRef.current = false;
         setIsListening(false);
+        optionsRef.current.onListeningChange?.(false);
         optionsRef.current.onError?.(code, mapSpeechError(code));
         return;
       }
@@ -187,24 +226,40 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
 
     rec.onend = () => {
       setIsListening(false);
+      optionsRef.current.onListeningChange?.(false);
+      voiceDiagnostic('recognition_ended', { active: activeRef.current });
       // Do not loop indefinitely if stopped or fatal error occurred.
       if (!activeRef.current) return;
       if (pendingFinalRef.current.trim()) {
         flushPendingFinal();
         return;
       }
-      if (transientRetriesRef.current < 2) {
-        try {
-          rec.start();
-        } catch {
-          activeRef.current = false;
-        }
-      } else {
+      if (transientRetriesRef.current >= 3) {
         activeRef.current = false;
+        optionsRef.current.onError?.('restart_failed', mapSpeechError('restart_failed'));
+        return;
       }
+      transientRetriesRef.current += 1;
+      restartTimerRef.current = setTimeout(() => {
+        if (!activeRef.current || recRef.current !== rec) return;
+        try {
+          voiceDiagnostic('recognition_restart', { attempt: transientRetriesRef.current });
+          rec.start();
+        } catch (error) {
+          activeRef.current = false;
+          optionsRef.current.onError?.('restart_failed', mapSpeechError('restart_failed'));
+          voiceDiagnostic('recognition_restart_error', {
+            name: error instanceof Error ? error.name : 'unknown',
+          });
+        }
+      }, 250);
     };
 
     try {
+      voiceDiagnostic('recognition_start_requested', {
+        lang: rec.lang,
+        continuous: rec.continuous,
+      });
       rec.start();
       return true;
     } catch (err) {
@@ -214,6 +269,9 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
         'start_failed',
         err instanceof Error ? err.message : 'Could not start microphone recognition.',
       );
+      voiceDiagnostic('recognition_start_error', {
+        name: err instanceof Error ? err.name : 'unknown',
+      });
       return false;
     }
   }, [clearSilenceTimer, flushPendingFinal, stop]);

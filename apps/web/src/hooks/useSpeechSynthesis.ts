@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isSpeechSynthesisSupported } from '../types/speech.d.js';
+import { voiceDiagnostic } from '../lib/voiceDiagnostics.js';
 
 function pickPreferredVoice(lang: string): SpeechSynthesisVoice | null {
   if (!isSpeechSynthesisSupported()) return null;
@@ -21,12 +22,25 @@ export function useSpeechSynthesis() {
   const supported = isSpeechSynthesisSupported();
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [voiceCount, setVoiceCount] = useState(0);
   const epochRef = useRef(0);
   const mutedRef = useRef(false);
 
   useEffect(() => {
     mutedRef.current = isMuted;
   }, [isMuted]);
+
+  useEffect(() => {
+    if (!isSpeechSynthesisSupported()) return;
+    const refreshVoices = () => {
+      const count = window.speechSynthesis.getVoices().length;
+      setVoiceCount(count);
+      voiceDiagnostic('synthesis_voices', { count });
+    };
+    refreshVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', refreshVoices);
+  }, []);
 
   const cancel = useCallback(() => {
     epochRef.current += 1;
@@ -59,31 +73,58 @@ export function useSpeechSynthesis() {
         const voice = pickPreferredVoice(lang);
         if (voice) utterance.voice = voice;
 
+        voiceDiagnostic('synthesis_requested', {
+          characters: clean.length,
+          hasPreferredVoice: Boolean(voice),
+          voiceCount,
+        });
+
         utterance.onstart = () => {
           if (epochRef.current !== myEpoch) return;
           setIsSpeaking(true);
+          voiceDiagnostic('synthesis_started');
         };
 
         utterance.onend = () => {
           if (epochRef.current !== myEpoch) return;
           setIsSpeaking(false);
+          voiceDiagnostic('synthesis_ended');
           onComplete?.();
         };
 
-        utterance.onerror = () => {
+        utterance.onerror = (event) => {
           if (epochRef.current !== myEpoch) return;
           setIsSpeaking(false);
+          voiceDiagnostic('synthesis_error', { error: event.error || 'unknown' });
           onComplete?.();
         };
 
         window.speechSynthesis.speak(utterance);
-      } catch {
+      } catch (error) {
         setIsSpeaking(false);
+        voiceDiagnostic('synthesis_exception', {
+          name: error instanceof Error ? error.name : 'unknown',
+        });
         onComplete?.();
       }
     },
-    [cancel],
+    [cancel, voiceCount],
   );
+
+  /** Primes iOS/Android audio while still inside the explicit Start Talking tap. */
+  const prime = useCallback(() => {
+    if (!isSpeechSynthesisSupported()) return;
+    try {
+      const utterance = new SpeechSynthesisUtterance('\u00a0');
+      utterance.volume = 0;
+      window.speechSynthesis.speak(utterance);
+      voiceDiagnostic('synthesis_primed');
+    } catch (error) {
+      voiceDiagnostic('synthesis_prime_error', {
+        name: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+  }, []);
 
   const toggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -104,6 +145,7 @@ export function useSpeechSynthesis() {
     isSpeaking,
     isMuted,
     speak,
+    prime,
     cancel,
     toggleMute,
   };

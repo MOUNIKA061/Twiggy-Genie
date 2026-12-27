@@ -36,6 +36,7 @@ interface GenieLiveExperienceProps {
   messages: GenieChatItem[];
   state: VoiceSessionState;
   audioLevel: number;
+  needsUserResume: boolean;
   language: VoiceLanguageOption;
   isOpen: boolean;
   isMicMuted: boolean;
@@ -49,6 +50,7 @@ interface GenieLiveExperienceProps {
   pendingApproval: GenieApprovalPreview | null;
   isApproving: boolean;
   onStart: () => void;
+  onResume: () => void;
   onEnd: () => void;
   onInterrupt: () => void;
   onToggleMic: () => void;
@@ -91,6 +93,7 @@ export function GenieLiveExperience({
   messages,
   state,
   audioLevel,
+  needsUserResume,
   language,
   isOpen,
   isMicMuted,
@@ -104,6 +107,7 @@ export function GenieLiveExperience({
   pendingApproval,
   isApproving,
   onStart,
+  onResume,
   onEnd,
   onInterrupt,
   onToggleMic,
@@ -203,12 +207,13 @@ export function GenieLiveExperience({
             ) : null}
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-              {!isOpen || state === 'ended' || state === 'error' ? (
+              {!isOpen || state === 'ended' || state === 'error' || needsUserResume ? (
                 <Button
-                  onClick={onStart}
+                  onClick={needsUserResume ? onResume : onStart}
                   className="h-12 rounded-2xl bg-brand-500 px-6 text-sm shadow-[0_0_32px_rgba(249,115,22,.35)] hover:bg-brand-400"
                 >
-                  <Mic className="h-4 w-4" aria-hidden="true" /> Start talking
+                  <Mic className="h-4 w-4" aria-hidden="true" />
+                  {needsUserResume ? 'Continue talking' : 'Start talking'}
                 </Button>
               ) : (
                 <>

@@ -36,6 +36,9 @@ export interface SpeechRecognitionLike extends EventTarget {
   maxAlternatives: number;
   onstart: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
   onend: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
+  onaudiostart: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
+  onaudioend: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
+  onspeechstart: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
   onspeechend: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
   onresult: ((this: SpeechRecognitionLike, ev: SpeechRecognitionEventLike) => void) | null;
   onerror: ((this: SpeechRecognitionLike, ev: SpeechRecognitionErrorEventLike) => void) | null;
