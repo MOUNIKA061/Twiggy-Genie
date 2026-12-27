@@ -403,7 +403,10 @@ export async function previewOrder(
     approved_total_paise: totalPaise,
     checkout_snapshot: {
       items: snapshotItems,
+      display_items: previewItems.map((it) => ({ dish_id: it.dish_id, name: it.name })),
       subtotal_paise: subtotalPaise,
+      delivery_fee_paise: Math.max(0, totalPaise - subtotalPaise),
+      estimated_delivery_minutes: combinedEstimatedMinutes,
       diet: profile.diet,
       allergens: [...new Set(profile.allergens)].sort(),
       delivery_address_snapshot: deliveryAddressSnapshot,

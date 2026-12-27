@@ -17,6 +17,7 @@ import type {
   EvalTokenRequestSchema,
   EvalTokenResponseSchema,
   HealthResponseSchema,
+  SoftPreferencesSchema,
   McpTokenListResponseSchema,
   McpTokenMetadataSchema,
   McpToolNameSchema,
@@ -43,6 +44,7 @@ export type DatasetRestaurant = z.infer<typeof DatasetRestaurantSchema>;
 export type DatasetDish = z.infer<typeof DatasetDishSchema>;
 export type DatasetIntent = z.infer<typeof DatasetIntentSchema>;
 
+export type SoftPreferences = z.infer<typeof SoftPreferencesSchema>;
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
 
@@ -62,6 +64,7 @@ export interface ProfileDbRow {
   address: string | null;
   latitude: number | null;
   longitude: number | null;
+  preferences?: SoftPreferences | null;
   is_eval_user: boolean;
   created_at: string;
   updated_at: string;

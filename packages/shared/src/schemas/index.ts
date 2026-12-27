@@ -144,6 +144,26 @@ export function paiseToRupees(paise: number): number {
 
 // --- Profile schemas ---
 
+export const SoftPreferencesSchema = z
+  .object({
+    avoid_desserts: z.boolean().optional(),
+    low_sugar: z.boolean().optional(),
+    less_oily_or_fried: z.boolean().optional(),
+    light_meals: z.boolean().optional(),
+    preferred_cuisines: z.array(CuisineSchema).max(CUISINES.length).optional(),
+    avoid_cuisines: z.array(CuisineSchema).max(CUISINES.length).optional(),
+    preferred_spice_level: z.enum(['mild', 'medium', 'spicy']).nullable().optional(),
+    preferred_meal_categories: z
+      .array(z.enum(['breakfast', 'main', 'snack', 'dessert', 'beverage']))
+      .max(5)
+      .optional(),
+    preferred_delivery_minutes: z.number().int().min(5).max(180).nullable().optional(),
+    delivery_instructions: z.string().trim().max(300).nullable().optional(),
+    language: z.enum(['en-IN', 'hi-IN']).optional(),
+    voice_output: z.boolean().optional(),
+  })
+  .strict();
+
 export const ProfileResponseSchema = z.object({
   user_id: z.string().uuid(),
   display_name: z.string().nullable(),
@@ -155,6 +175,7 @@ export const ProfileResponseSchema = z.object({
   address: z.string().nullable(),
   latitude: z.number().finite().min(-90).max(90).nullable(),
   longitude: z.number().finite().min(-180).max(180).nullable(),
+  preferences: SoftPreferencesSchema.default({}),
   is_eval_user: z.boolean(),
   is_complete: z.boolean(),
   created_at: z.string(),
@@ -175,6 +196,7 @@ export const UpdateProfileRequestSchema = z
     address: z.string().trim().min(1).max(500).nullable().optional(),
     latitude: z.number().finite().min(-90).max(90).nullable().optional(),
     longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+    preferences: SoftPreferencesSchema.optional(),
   })
   .strict();
 

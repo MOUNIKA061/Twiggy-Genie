@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { parseEnv } from '../../src/config/env.js';
 import { createGenieMcpSession } from '../../src/genie/mcpClient.js';
+import { loadActivePendingApproval } from '../../src/genie/approvalController.js';
 import {
   MCP_TEST_USER_A,
   MCP_TEST_USER_B,
@@ -230,5 +231,40 @@ describe('Genie trusted approval controller & conversation isolation', () => {
     expect(expired.status).toBe(409);
     expect(expired.body.error.code).toBe('CONFIRMATION_EXPIRED');
     expect(h.store.orders.size).toBe(0);
+  });
+
+  it('rebuilds pending approval previews with real dish names, delivery fee, and ETA (never raw IDs or placeholders)', async () => {
+    const h = await setupApprovalApp();
+    const adminClient = createInMemoryCommerceClient(h.store);
+
+    await request(h.app)
+      .post('/api/cart/items')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ dish_id: 'D0001', quantity: 2 });
+
+    const prevRes = await request(h.app)
+      .post('/api/orders/preview')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({});
+    expect(prevRes.status).toBe(200);
+    const original = prevRes.body.data;
+
+    const rebuilt = await loadActivePendingApproval(
+      adminClient,
+      MCP_TEST_USER_A,
+      h.convAId,
+      original.confirmation_id as string,
+      2000,
+    );
+
+    expect(rebuilt).not.toBeNull();
+    expect(rebuilt!.restaurant_name).toBe(original.restaurant.name);
+    expect(rebuilt!.items[0]?.name).toBe('Masala Dosa');
+    expect(rebuilt!.items[0]?.name).not.toBe('D0001');
+    expect(rebuilt!.items[0]?.quantity).toBe(2);
+    expect(rebuilt!.subtotal_inr).toBe(original.subtotal_inr);
+    expect(rebuilt!.delivery_fee_inr).toBe(original.delivery_fee_inr);
+    expect(rebuilt!.total_inr).toBe(original.total_inr);
+    expect(rebuilt!.estimated_delivery_minutes).toBe(original.estimated_delivery_minutes);
   });
 });

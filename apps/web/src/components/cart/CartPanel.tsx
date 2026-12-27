@@ -5,12 +5,14 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
 import { useCart } from '../../hooks/useCart.js';
+import { dishImage } from '../../lib/catalogVisuals.js';
 import { approveHighValueApi, placeOrderApi, previewOrderApi } from '../../lib/commerceApi.js';
 import { queryKeys } from '../../lib/queryKeys.js';
 import { Badge } from '../ui/Badge.js';
 import { Button } from '../ui/Button.js';
 import { Card, CardContent, CardHeader } from '../ui/Card.js';
 import { Alert, Input, Label } from '../ui/Field.js';
+import { FoodImage } from '../ui/FoodImage.js';
 
 export type CartHookState = ReturnType<typeof useCart>;
 
@@ -202,19 +204,26 @@ export function CartPanel({ cartState, onOrderPlaced, embedded = false }: CartPa
                           isItemPending ? 'opacity-75' : 'opacity-100'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className="flex items-center gap-1.5 font-medium text-stone-900">
-                            <span className="truncate">{item.name}</span>
-                            {isItemPending ? (
-                              <Loader2
-                                className="h-3 w-3 shrink-0 animate-spin text-brand-600 motion-reduce:animate-none"
-                                aria-label="Updating item"
-                              />
-                            ) : null}
-                          </p>
-                          <p className="text-xs tabular-nums text-stone-500">
-                            ₹{item.unit_price_inr} each · ₹{item.line_total_inr}
-                          </p>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <FoodImage
+                            src={dishImage({ name: item.name, veg_type: item.veg_type })}
+                            alt={`Illustrative image of ${item.name}`}
+                            className="h-10 w-10 shrink-0 rounded-lg bg-stone-100 object-cover"
+                          />
+                          <div className="min-w-0">
+                            <p className="flex items-center gap-1.5 font-medium text-stone-900">
+                              <span className="truncate">{item.name}</span>
+                              {isItemPending ? (
+                                <Loader2
+                                  className="h-3 w-3 shrink-0 animate-spin text-brand-600 motion-reduce:animate-none"
+                                  aria-label="Updating item"
+                                />
+                              ) : null}
+                            </p>
+                            <p className="text-xs tabular-nums text-stone-500">
+                              ₹{item.unit_price_inr} each · ₹{item.line_total_inr}
+                            </p>
+                          </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
                           <button

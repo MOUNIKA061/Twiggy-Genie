@@ -1,8 +1,9 @@
 import type { RestaurantDto } from '@twiggy/shared';
 import { Clock3, MapPin, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { cuisineImage } from '../../lib/catalogVisuals.js';
+import { restaurantCoverImage } from '../../lib/catalogVisuals.js';
 import { Badge } from '../ui/Badge.js';
+import { FoodImage } from '../ui/FoodImage.js';
 
 export function RestaurantCard({ restaurant }: { restaurant: RestaurantDto }) {
   return (
@@ -11,13 +12,12 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantDto }) {
       className="group block overflow-hidden rounded-2xl border border-stone-200 bg-white surface-shadow transition duration-200 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lg focus:outline-none"
     >
       <div className="relative aspect-[16/9] overflow-hidden bg-stone-100">
-        <img
-          src={cuisineImage(restaurant.cuisine)}
-          alt={`Representative ${restaurant.cuisine} food`}
+        <FoodImage
+          src={restaurantCoverImage(restaurant)}
+          alt={`Illustrative ${restaurant.cuisine} food for ${restaurant.name}`}
           className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-          loading="lazy"
         />
-        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-stone-950/45 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 h-16 bg-linear-to-t from-stone-950/45 to-transparent" />
         <Badge
           variant={restaurant.currently_open ? 'success' : 'danger'}
           className="absolute left-3 top-3 bg-white/95 shadow-sm backdrop-blur"

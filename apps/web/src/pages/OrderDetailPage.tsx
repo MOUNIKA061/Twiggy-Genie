@@ -3,9 +3,11 @@ import { COMMERCE_API_PATHS, type OrderStatus } from '@twiggy/shared';
 import { Check, ChevronLeft, Circle, Clock3, MapPin, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { dishImage } from '../lib/catalogVisuals.js';
 import { Badge } from '../components/ui/Badge.js';
 import { Button } from '../components/ui/Button.js';
 import { Alert } from '../components/ui/Field.js';
+import { FoodImage } from '../components/ui/FoodImage.js';
 import { useAuth } from '../context/AuthContext.js';
 import { cancelOrderApi, fetchOrderById } from '../lib/commerceApi.js';
 import { frontendEnv } from '../lib/env.js';
@@ -215,7 +217,7 @@ export function OrderDetailPage() {
                         </span>
                         {index < STEPS.length - 1 ? (
                           <span
-                            className={`absolute left-[13px] top-7 h-[calc(100%-8px)] w-px ${index < current ? 'bg-brand-300' : 'bg-stone-200'}`}
+                            className={`absolute left-3.25 top-7 h-[calc(100%-8px)] w-px ${index < current ? 'bg-brand-300' : 'bg-stone-200'}`}
                           />
                         ) : null}
                         <div className="pt-0.5">
@@ -254,9 +256,17 @@ export function OrderDetailPage() {
         <ul className="mt-3 divide-y divide-stone-100">
           {order.items.map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-4 py-3 text-sm">
-              <span className="text-stone-700">
-                {item.dish_name_snapshot} <span className="text-stone-400">× {item.quantity}</span>
-              </span>
+              <div className="flex min-w-0 items-center gap-3">
+                <FoodImage
+                  src={dishImage({ name: item.dish_name_snapshot })}
+                  alt={`Illustrative image of ${item.dish_name_snapshot}`}
+                  className="h-10 w-10 shrink-0 rounded-lg bg-stone-100 object-cover"
+                />
+                <span className="truncate text-stone-700">
+                  {item.dish_name_snapshot}{' '}
+                  <span className="text-stone-400">× {item.quantity}</span>
+                </span>
+              </div>
               <span className="font-semibold tabular-nums text-stone-900">
                 ₹{item.line_total_inr}
               </span>

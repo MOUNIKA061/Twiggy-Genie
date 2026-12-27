@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildLocalVoiceWelcome,
   buildConciseSpokenDiscoverySummary,
+  buildSpokenApprovalPreview,
   classifyVoiceApprovalUtterance,
   formatTextForSpeech,
+  isUncertainApprovalHedge,
   splitCompletedSentences,
 } from '../src/lib/voiceFormat.js';
 
@@ -88,6 +90,64 @@ describe('Phase 7 voice formatting, approval safety & sentence chunking', () => 
     expect(classifyVoiceApprovalUtterance('I think so', 0.95)).toBe('ambiguous');
     expect(classifyVoiceApprovalUtterance('What is the total?', 0.95)).toBe('ambiguous');
     expect(classifyVoiceApprovalUtterance('Yes, confirm my order.', 0.4)).toBe('ambiguous');
+
+    // P0: edits and questions during pending preview MUST route to agent ('ambiguous' + not a hedge).
+    expect(classifyVoiceApprovalUtterance('No, make it two', 0.95)).toBe('ambiguous');
+    expect(isUncertainApprovalHedge('No, make it two', 0.95)).toBe(false);
+    expect(classifyVoiceApprovalUtterance('Add a naan', 0.95)).toBe('ambiguous');
+    expect(isUncertainApprovalHedge('Add a naan', 0.95)).toBe(false);
+    expect(classifyVoiceApprovalUtterance('Not so spicy', 0.95)).toBe('ambiguous');
+    expect(isUncertainApprovalHedge('Not so spicy', 0.95)).toBe(false);
+    expect(classifyVoiceApprovalUtterance('How much is delivery?', 0.95)).toBe('ambiguous');
+    expect(isUncertainApprovalHedge('How much is delivery?', 0.95)).toBe(false);
+    expect(isUncertainApprovalHedge('Maybe', 0.95)).toBe(true);
+    expect(isUncertainApprovalHedge('Yes, confirm my order.', 0.4)).toBe(true);
+  });
+
+  it('reads every item, quantity, restaurant, total, and ETA aloud before asking for yes', () => {
+    const spoken = buildSpokenApprovalPreview({
+      confirmation_id: '7cd733bc-a56a-4597-a469-db260324a9c9',
+      conversation_id: 'conv-1',
+      cart_id: 'cart-1',
+      cart_version: 2,
+      restaurant_id: 'R001',
+      restaurant_name: 'Tiffin Hub',
+      items: [
+        {
+          dish_id: 'D0001',
+          name: 'Masala Dosa',
+          quantity: 1,
+          unit_price_inr: 220,
+          line_total_inr: 220,
+        },
+        {
+          dish_id: 'D0002',
+          name: 'Butter Naan',
+          quantity: 2,
+          unit_price_inr: 60,
+          line_total_inr: 120,
+        },
+      ],
+      subtotal_inr: 340,
+      delivery_fee_inr: 30,
+      total_inr: 370,
+      estimated_delivery_minutes: 28,
+      delivery_address: 'Indiranagar',
+      expires_at: new Date().toISOString(),
+      requires_high_value_approval: false,
+      high_value_approved: false,
+      high_value_threshold_inr: 2000,
+      warnings: [],
+      state: 'AWAITING_APPROVAL',
+    });
+
+    expect(spoken).toContain('1 Masala Dosa');
+    expect(spoken).toContain('2 Butter Naan');
+    expect(spoken).toContain('Tiffin Hub');
+    expect(spoken).toContain('370 rupees');
+    expect(spoken).toContain('28 minutes');
+    expect(spoken).not.toContain('D0001');
+    expect(spoken).not.toContain('7cd733bc');
   });
 
   it('splits streaming text cleanly into completed sentences', () => {

@@ -66,6 +66,21 @@ import {
   isPreferenceMemoryQuery,
 } from './preferenceMemory.js';
 import {
+  classifyConflictReply,
+  detectSoftPreferenceConflict,
+  extractAcknowledgedConflictTopics,
+  extractPendingPreferenceConflict,
+} from './preferenceConflicts.js';
+import {
+  classifyProfileConfirmReply,
+  extractPendingProfileUpdate,
+  formatProfilePreferencesSummary,
+  isHardConstraintEditAttempt,
+  isShowPreferencesQuery,
+  parsePermanentProfileUpdateIntent,
+} from './profileIntent.js';
+import { updateOwnProfile } from '../services/profile.service.js';
+import {
   parseDescriptiveTarget,
   parseDishSubstitutionIntent,
   parseRemoveItemIntent,
@@ -1362,9 +1377,127 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     nowFn(),
   );
 
+  // Small helper for deterministic 0-token preference/profile replies.
+  const emitLocalGovernanceReply = async (
+    replyText: string,
+    modelTag: string,
+    extraMeta: Record<string, unknown> = {},
+  ): Promise<void> => {
+    await persistUserPromise;
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: 0,
+      tool_call_count: 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: modelTag,
+      pricing_note: 'Deterministic profile/preference governance (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { ...extraMeta, metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+  };
+
+  // 1) Resolve pending explicit permanent profile update confirmation.
+  const pendingProfileUpdate = extractPendingProfileUpdate(detail.messages);
+  if (pendingProfileUpdate) {
+    const decision = classifyProfileConfirmReply(userMessage);
+    if (decision === 'confirm') {
+      await updateOwnProfile(adminClient, userId, pendingProfileUpdate.patch, adminClient);
+      await emitLocalGovernanceReply(
+        `Done — I updated your profile to ${pendingProfileUpdate.summary}. Any outdated order previews have been cleared so your next preview uses the new settings.`,
+        'deterministic-profile-update-confirmed',
+        { profile_updated: true },
+      );
+      return;
+    }
+    if (decision === 'cancel') {
+      await emitLocalGovernanceReply(
+        'No problem — I left your saved profile unchanged.',
+        'deterministic-profile-update-cancelled',
+      );
+      return;
+    }
+  }
+
+  // 2) Refuse conversational changes to hard safety constraints (diet, allergens).
+  if (isHardConstraintEditAttempt(userMessage)) {
+    await emitLocalGovernanceReply(
+      'For your safety, your diet and allergen restrictions can only be changed on your authenticated **Profile** page with explicit review, never through chat.',
+      'deterministic-hard-constraint-guard',
+    );
+    return;
+  }
+
+  // 3) Read-only food preferences summary.
+  if (isShowPreferencesQuery(userMessage)) {
+    const loadedProfile = profile ?? (await findProfileByUserId(adminClient, userId));
+    await emitLocalGovernanceReply(
+      formatProfilePreferencesSummary(loadedProfile),
+      'deterministic-profile-summary',
+    );
+    return;
+  }
+
+  // 4) Explicit permanent soft-preference or default-budget edit requires confirmation first.
+  const proposedProfileUpdate = parsePermanentProfileUpdateIntent(userMessage);
+  if (proposedProfileUpdate) {
+    await emitLocalGovernanceReply(
+      `Would you like me to permanently ${proposedProfileUpdate.summary}? Reply **yes** to save it, or **no** to keep your current profile.`,
+      'deterministic-profile-update-confirm',
+      { pending_profile_update: proposedProfileUpdate },
+    );
+    return;
+  }
+
+  // 5) Soft-preference conflict handling (conversation-scoped exceptions only; never modifies profile or authorizes checkout).
+  let effectiveUserMessage = userMessage;
+  let extraAssistantMetadata: Record<string, unknown> = {};
+  const acknowledgedTopics = extractAcknowledgedConflictTopics(detail.messages);
+  const pendingConflict = extractPendingPreferenceConflict(detail.messages);
+  if (pendingConflict) {
+    const conflictDecision = classifyConflictReply(userMessage);
+    if (conflictDecision === 'accept') {
+      acknowledgedTopics.add(pendingConflict.topic);
+      extraAssistantMetadata = {
+        acknowledged_preference_exceptions: [...acknowledgedTopics],
+      };
+      effectiveUserMessage = pendingConflict.originalRequest;
+    } else if (conflictDecision === 'decline') {
+      effectiveUserMessage =
+        pendingConflict.topic === 'avoid_desserts'
+          ? 'Show me lighter sweet dessert alternatives like fruit custard within my dietary and allergy safety rules.'
+          : 'Show me suitable options from other cuisines within my dietary and allergy safety rules.';
+    }
+  } else {
+    const conflict = detectSoftPreferenceConflict(profile, userMessage, acknowledgedTopics);
+    if (conflict) {
+      await emitLocalGovernanceReply(conflict.prompt, 'deterministic-preference-conflict', {
+        pending_preference_conflict: {
+          topic: conflict.topic,
+          original_request: userMessage,
+        },
+      });
+      return;
+    }
+  }
+
   const lastRecommendations = extractLastRecommendations(detail.messages);
   const latestConfId = extractLatestConfirmationId(detail.messages);
-  const activeConstraints = extractActiveConstraints(detail.messages, userMessage);
+  const activeConstraints = extractActiveConstraints(detail.messages, effectiveUserMessage);
   const pendingApproval =
     shouldLoadCart && latestConfId
       ? await loadActivePendingApproval(
@@ -1412,7 +1545,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
   const modelMessages = [
     ...buildBoundedModelHistory(detail.messages),
-    { role: 'user' as const, content: userMessage },
+    { role: 'user' as const, content: effectiveUserMessage },
   ];
 
   const toolState: ToolAdapterResultState = {
@@ -1632,6 +1765,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
         role: 'assistant',
         content: assistantText,
         metadata: {
+          ...extraAssistantMetadata,
           tool_trace: toolState.toolTrace,
           ...(toolState.recommendations.length > 0
             ? { recommendations: toolState.recommendations }

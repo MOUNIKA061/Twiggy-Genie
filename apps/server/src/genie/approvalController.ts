@@ -9,7 +9,7 @@ import {
 } from '@twiggy/shared';
 import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
-import { findRestaurantById } from '../repositories/catalog.repository.js';
+import { findDishesByIds, findRestaurantById } from '../repositories/catalog.repository.js';
 import {
   findActiveCartByUser,
   findConfirmationById,
@@ -101,15 +101,66 @@ export async function loadActivePendingApproval(
     return null;
   }
 
-  const primaryRestId = cart.restaurant_id ?? null;
-  const restaurant = primaryRestId ? await findRestaurantById(adminClient, primaryRestId) : null;
   const rawItems = Array.isArray(conf.checkout_snapshot.items)
     ? (conf.checkout_snapshot.items as Array<{
         dish_id: string;
         quantity: number;
         unit_price_paise: number;
+        name?: string;
       }>)
     : [];
+  const displayItems = Array.isArray(conf.checkout_snapshot.display_items)
+    ? (conf.checkout_snapshot.display_items as Array<{ dish_id: string; name: string }>)
+    : [];
+  const displayNameById = new Map(displayItems.map((d) => [d.dish_id, d.name]));
+
+  const missingDishIds = [
+    ...new Set(
+      rawItems
+        .filter((i) => !i.name && !displayNameById.has(i.dish_id))
+        .map((i) => i.dish_id)
+        .filter(Boolean),
+    ),
+  ];
+  const dishRows =
+    missingDishIds.length > 0 ? await findDishesByIds(adminClient, missingDishIds) : [];
+  const dishNameById = new Map([
+    ...displayNameById.entries(),
+    ...dishRows.map((d): [string, string] => [d.id, d.name]),
+  ]);
+
+  const inferredSubtotalPaise =
+    typeof conf.checkout_snapshot.subtotal_paise === 'number'
+      ? conf.checkout_snapshot.subtotal_paise
+      : rawItems.reduce((sum, i) => sum + i.unit_price_paise * i.quantity, 0);
+  const deliveryFeePaise =
+    typeof conf.checkout_snapshot.delivery_fee_paise === 'number'
+      ? conf.checkout_snapshot.delivery_fee_paise
+      : Math.max(0, conf.approved_total_paise - inferredSubtotalPaise);
+
+  const snapshotGroups = Array.isArray(conf.checkout_snapshot.restaurant_groups)
+    ? (conf.checkout_snapshot.restaurant_groups as Array<{
+        restaurant_id?: string;
+        estimated_delivery_minutes?: number;
+      }>)
+    : [];
+  const maxGroupEta = snapshotGroups.reduce<number | null>((max, g) => {
+    const eta =
+      typeof g.estimated_delivery_minutes === 'number' ? g.estimated_delivery_minutes : null;
+    if (eta === null) return max;
+    return max === null ? eta : Math.max(max, eta);
+  }, null);
+  const estimatedMinutes =
+    typeof conf.checkout_snapshot.estimated_delivery_minutes === 'number'
+      ? conf.checkout_snapshot.estimated_delivery_minutes
+      : (maxGroupEta ?? 30);
+
+  const primaryRestId =
+    cart.restaurant_id ??
+    (snapshotGroups.length === 1 && typeof snapshotGroups[0]?.restaurant_id === 'string'
+      ? snapshotGroups[0].restaurant_id
+      : null);
+  const restaurant = primaryRestId ? await findRestaurantById(adminClient, primaryRestId) : null;
 
   const totalInr = paiseToRupees(conf.approved_total_paise);
   const deliverySnap = (conf.checkout_snapshot.delivery_address_snapshot ?? {}) as {
@@ -126,18 +177,22 @@ export async function loadActivePendingApproval(
     cart_id: conf.cart_id,
     cart_version: conf.cart_version,
     restaurant_id: primaryRestId ?? 'MULTI',
-    restaurant_name: restaurant?.name ?? primaryRestId ?? 'Multiple restaurants',
+    restaurant_name:
+      restaurant?.name ??
+      (snapshotGroups.length > 1
+        ? `${snapshotGroups.length} restaurants`
+        : (primaryRestId ?? 'Multiple restaurants')),
     items: rawItems.map((i) => ({
       dish_id: i.dish_id,
-      name: i.dish_id,
+      name: i.name ?? dishNameById.get(i.dish_id) ?? 'Menu item',
       quantity: i.quantity,
       unit_price_inr: paiseToRupees(i.unit_price_paise),
       line_total_inr: paiseToRupees(i.unit_price_paise * i.quantity),
     })),
-    subtotal_inr: totalInr,
-    delivery_fee_inr: 0,
+    subtotal_inr: paiseToRupees(inferredSubtotalPaise),
+    delivery_fee_inr: paiseToRupees(deliveryFeePaise),
     total_inr: totalInr,
-    estimated_delivery_minutes: 30,
+    estimated_delivery_minutes: estimatedMinutes,
     delivery_address: deliverySnap.address ?? null,
     expires_at: conf.expires_at,
     requires_high_value_approval: conf.requires_high_value_approval,

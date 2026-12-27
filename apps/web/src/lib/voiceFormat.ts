@@ -1,6 +1,8 @@
 import {
   classifyApprovalUtterance,
+  isUncertainApprovalHedge,
   type ApprovalUtteranceDecision,
+  type GenieApprovalPreview,
   type GenieRecommendationItem,
   type OrderDto,
 } from '@twiggy/shared';
@@ -132,6 +134,36 @@ export function buildConciseSpokenDiscoverySummary(
 export function buildSpokenOrderSummary(order: OrderDto): string {
   return `Your order from ${order.restaurant_name ?? 'the restaurant'} for ${order.total_inr} rupees is currently ${formatTextForSpeech(order.status)}, with an estimated delivery time of about ${order.estimated_delivery_minutes} minutes.`;
 }
+
+/**
+ * Reads the complete order preview aloud before asking for confirmation:
+ * every item + quantity, restaurant name, total, ETA, and explicit approval prompt.
+ * Never speaks dish IDs, UUIDs, JSON, or Markdown.
+ */
+export function buildSpokenApprovalPreview(preview: GenieApprovalPreview): string {
+  const itemParts = preview.items.map((item) => {
+    const cleanName = formatTextForSpeech(item.name);
+    return `${item.quantity} ${cleanName}`;
+  });
+  const itemsText =
+    itemParts.length === 0
+      ? 'your cart items'
+      : itemParts.length === 1
+        ? itemParts[0]!
+        : `${itemParts.slice(0, -1).join(', ')} and ${itemParts[itemParts.length - 1]}`;
+  const where = preview.restaurant_name
+    ? `from ${formatTextForSpeech(preview.restaurant_name)}`
+    : 'across your selected restaurants';
+  const etaPart = preview.estimated_delivery_minutes
+    ? `, arriving in about ${preview.estimated_delivery_minutes} minutes`
+    : '';
+  const summary = `Your order preview is ${itemsText} ${where}. The total is ${preview.total_inr} rupees${etaPart}.`;
+  return preview.requires_high_value_approval && !preview.high_value_approved
+    ? `${summary} Because this is above ${preview.high_value_threshold_inr} rupees, please approve it on screen first.`
+    : `${summary} Say yes to confirm and place it, or tell me what to change.`;
+}
+
+export { isUncertainApprovalHedge };
 
 /**
  * Delegates directly to the shared single-source-of-truth approval classifier

@@ -502,6 +502,31 @@ export function createInMemoryCommerceClient(
             });
             return { data: null, error: null };
           },
+          update(patch: Partial<ProfileDbRow>) {
+            return {
+              eq(_c: string, userId: string) {
+                return {
+                  select() {
+                    return {
+                      async single() {
+                        const existing = store.profiles.get(userId);
+                        if (!existing) {
+                          return { data: null, error: { message: 'Profile not found' } };
+                        }
+                        const updated: ProfileDbRow = {
+                          ...existing,
+                          ...patch,
+                          updated_at: getNow().toISOString(),
+                        };
+                        store.profiles.set(userId, updated);
+                        return { data: updated, error: null };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
           insert(row: Partial<ProfileDbRow>) {
             return {
               select() {
