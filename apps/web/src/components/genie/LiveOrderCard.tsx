@@ -1,7 +1,7 @@
 import type { OrderDto, OrderStatus } from '@twiggy/shared';
 import { COMMERCE_API_PATHS } from '@twiggy/shared';
 import { Clock3, PackageCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
 import { frontendEnv } from '../../lib/env.js';
@@ -12,6 +12,9 @@ interface TrackingEvent {
   remaining_eta_minutes: number;
   is_simulated: boolean;
 }
+
+const TERMINAL_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set(['DELIVERED', 'CANCELLED']);
+const MAX_RECONNECT_ATTEMPTS = 4;
 
 function statusLabel(status: OrderStatus): string {
   return status
@@ -26,18 +29,42 @@ function statusVariant(status: OrderStatus) {
   return 'brand' as const;
 }
 
-/** Live order state deliberately appears in chat as well as the order detail view. */
+/**
+ * Live order state rendered directly inside Genie chat as well as order detail view.
+ * Subscribes stably to (accessToken, order.id) — never disconnects/reconnects on
+ * intermediate status transitions, retries transiently with bounded backoff, and
+ * terminates cleanly on terminal status, unmount, conversation change, or sign-out.
+ */
 export function LiveOrderCard({ order }: { order: OrderDto }) {
   const { accessToken } = useAuth();
-  const [event, setEvent] = useState<TrackingEvent | null>(null);
+  const [tracked, setTracked] = useState<{ orderId: string; event: TrackingEvent } | null>(null);
+  const [liveOrderId, setLiveOrderId] = useState<string | null>(null);
+  const initialStatusRef = useRef<OrderStatus>(order.status);
+
+  const event = tracked?.orderId === order.id ? tracked.event : null;
+  const isLive = liveOrderId === order.id;
   const status = event?.status ?? order.status;
 
   useEffect(() => {
-    if (!accessToken || status === 'DELIVERED' || status === 'CANCELLED') return;
+    initialStatusRef.current = order.status;
+  }, [order.id, order.status]);
 
-    const controller = new AbortController();
+  useEffect(() => {
+    if (!accessToken || TERMINAL_ORDER_STATUSES.has(initialStatusRef.current)) {
+      return;
+    }
+
     let active = true;
-    void (async () => {
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+    let reachedTerminal = false;
+    let currentController: AbortController | null = null;
+
+    const connect = async () => {
+      if (!active || reachedTerminal) return;
+      const controller = new AbortController();
+      currentController = controller;
+
       try {
         const response = await fetch(
           `${frontendEnv.apiBaseUrl}${COMMERCE_API_PATHS.orders}/${order.id}/events`,
@@ -46,11 +73,17 @@ export function LiveOrderCard({ order }: { order: OrderDto }) {
             signal: controller.signal,
           },
         );
-        if (!response.ok || !response.body) return;
+        if (!response.ok || !response.body) {
+          throw new Error(`SSE unavailable (${response.status})`);
+        }
+        if (active) {
+          setLiveOrderId(order.id);
+          attempts = 0;
+        }
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
-        while (active) {
+        while (active && !reachedTerminal) {
           const chunk = await reader.read();
           if (chunk.done) break;
           buffer += decoder.decode(chunk.value, { stream: true });
@@ -65,21 +98,50 @@ export function LiveOrderCard({ order }: { order: OrderDto }) {
             if (!data) continue;
             try {
               const next = JSON.parse(data) as TrackingEvent;
-              if (active) setEvent(next);
+              if (active) {
+                setTracked({ orderId: order.id, event: next });
+                if (TERMINAL_ORDER_STATUSES.has(next.status)) {
+                  reachedTerminal = true;
+                  setLiveOrderId(null);
+                  controller.abort();
+                  return;
+                }
+              }
             } catch {
               // Ignore a malformed frame and retain the last verified state.
             }
           }
         }
       } catch {
-        // /orders/:id remains the fallback if a stream is transiently unavailable.
+        // Handled below via bounded reconnect backoff unless aborted or terminal.
+      } finally {
+        if (currentController === controller) {
+          currentController = null;
+        }
       }
-    })();
+
+      if (active && !reachedTerminal && attempts < MAX_RECONNECT_ATTEMPTS) {
+        setLiveOrderId(null);
+        const delayMs = Math.min(8000, 1000 * 2 ** attempts);
+        attempts += 1;
+        reconnectTimer = setTimeout(() => {
+          void connect();
+        }, delayMs);
+      } else if (active) {
+        setLiveOrderId(null);
+      }
+    };
+
+    void connect();
+
     return () => {
       active = false;
-      controller.abort();
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+      }
+      currentController?.abort();
     };
-  }, [accessToken, order.id, status]);
+  }, [accessToken, order.id]);
 
   return (
     <Link
@@ -97,7 +159,8 @@ export function LiveOrderCard({ order }: { order: OrderDto }) {
             {event
               ? `~${event.remaining_eta_minutes} min remaining`
               : `Est. ~${order.estimated_delivery_minutes} min`}
-            {event?.is_simulated ? ' · simulated' : ''}
+            {isLive ? ' · live' : ''}
+            {event?.is_simulated ? ' · simulated' : ' · simulated lifecycle'}
           </p>
         </div>
       </div>

@@ -272,7 +272,8 @@ function buildRecommendationsFromMenu(
     },
     6,
   );
-  return [...ranked.exactMatches, ...ranked.relaxedAlternatives];
+  const pool = ranked.exactMatches.length > 0 ? ranked.exactMatches : ranked.relaxedAlternatives;
+  return selectDecisionRecommendations(pool);
 }
 
 function shouldIncludeMcpTool(name: string, scope: GenieToolScope): boolean {
@@ -737,6 +738,12 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             meal_context: mealContext.period,
             sort_mode: sortMode,
             blocking_reasons: ranked.blockingReasons,
+            ...(recs.length === 0
+              ? {
+                  stop_hint:
+                    'No matching dishes found with these constraints. Respond honestly and suggest broadening cuisine, budget, or ETA — do not loop more than once.',
+                }
+              : {}),
             items: recs.map((r) => ({
               rank: r.rank,
               id: r.dish_id,
