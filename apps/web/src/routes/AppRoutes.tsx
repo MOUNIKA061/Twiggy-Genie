@@ -107,6 +107,22 @@ export function AppRoutes() {
             }
           />
           <Route
+            path="genie/live"
+            element={
+              <ProtectedRoute>
+                <GeniePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="genie/live/:chatId"
+            element={
+              <ProtectedRoute>
+                <GeniePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="genie/:chatId"
             element={
               <ProtectedRoute>

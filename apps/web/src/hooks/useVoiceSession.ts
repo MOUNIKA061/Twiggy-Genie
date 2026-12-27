@@ -41,6 +41,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   const [lastSpokenReply, setLastSpokenReply] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isMicMuted, setIsMicMuted] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
 
   const sessionEpochRef = useRef(0);
   const userActiveRef = useRef(false);
@@ -51,6 +52,45 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   const languageRef = useRef(language);
   const recStopRef = useRef<() => void>(() => {});
   const startListeningRef = useRef<() => void>(() => {});
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioFrameRef = useRef<number | null>(null);
+
+  const stopAudioMeter = useCallback(() => {
+    if (audioFrameRef.current !== null) {
+      cancelAnimationFrame(audioFrameRef.current);
+      audioFrameRef.current = null;
+    }
+    audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+    audioStreamRef.current = null;
+    void audioContextRef.current?.close().catch(() => undefined);
+    audioContextRef.current = null;
+    setAudioLevel(0);
+  }, []);
+
+  const startAudioMeter = useCallback((stream: MediaStream) => {
+    audioStreamRef.current = stream;
+    const AudioContextCtor = window.AudioContext;
+    if (!AudioContextCtor) return;
+    try {
+      const context = new AudioContextCtor();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 64;
+      context.createMediaStreamSource(stream).connect(analyser);
+      audioContextRef.current = context;
+      const samples = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteTimeDomainData(samples);
+        const mean =
+          samples.reduce((total, value) => total + Math.abs(value - 128), 0) / samples.length;
+        setAudioLevel(Math.min(1, mean / 40));
+        audioFrameRef.current = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch {
+      // Voice recognition remains available when an analyser is unsupported.
+    }
+  }, []);
 
   useEffect(() => {
     optionsRef.current = options;
@@ -59,6 +99,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   });
 
   const synth = useSpeechSynthesis();
+  const unmountCleanupRef = useRef<() => void>(() => {});
 
   const handleFinalTranscript = useCallback(
     async ({ transcript, confidence }: { transcript: string; confidence?: number | undefined }) => {
@@ -237,7 +278,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop());
+        startAudioMeter(stream);
       } catch {
         userActiveRef.current = false;
         setErrorMessage(
@@ -250,18 +291,19 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
 
     if (!userActiveRef.current) return;
     startListening();
-  }, [rec.supported, startListening]);
+  }, [rec.supported, startAudioMeter, startListening]);
 
   const endSession = useCallback(() => {
     sessionEpochRef.current += 1;
     userActiveRef.current = false;
     processingTurnRef.current = false;
     rec.stop();
+    stopAudioMeter();
     synth.cancel();
     optionsRef.current.stopGeneration();
     setIsOpen(false);
     setState('ended');
-  }, [rec, synth]);
+  }, [rec, stopAudioMeter, synth]);
 
   const interrupt = useCallback(() => {
     sessionEpochRef.current += 1;
@@ -307,13 +349,17 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   }, [options.conversationId, endSession]);
 
   useEffect(() => {
-    return () => {
+    unmountCleanupRef.current = () => {
       sessionEpochRef.current += 1;
       userActiveRef.current = false;
       rec.stop();
       synth.cancel();
+      stopAudioMeter();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rec, stopAudioMeter, synth]);
+
+  useEffect(() => {
+    return () => unmountCleanupRef.current();
   }, []);
 
   return {
@@ -327,6 +373,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
     lastUserTranscript,
     lastSpokenReply,
     errorMessage,
+    audioLevel,
     speechSupported: rec.supported,
     synthesisSupported: synth.supported,
     startSession,

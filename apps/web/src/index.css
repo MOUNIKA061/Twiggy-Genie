@@ -47,6 +47,92 @@
 }
 
 @layer utilities {
+  .genie-live-shell {
+    isolation: isolate;
+    background:
+      radial-gradient(circle at 50% 28%, rgb(234 88 12 / 0.34), transparent 29rem),
+      radial-gradient(circle at 8% 90%, rgb(180 83 9 / 0.2), transparent 28rem),
+      linear-gradient(145deg, #191716 0%, #29211d 48%, #120f0d 100%);
+  }
+
+  .genie-live-glow {
+    position: absolute;
+    z-index: -1;
+    border-radius: 9999px;
+    filter: blur(56px);
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  .genie-live-glow-one {
+    top: 12%;
+    left: -8rem;
+    height: 18rem;
+    width: 18rem;
+    background: #f97316;
+  }
+
+  .genie-live-glow-two {
+    right: -7rem;
+    bottom: 6%;
+    height: 15rem;
+    width: 15rem;
+    background: #f59e0b;
+  }
+
+  .genie-live-icon-button,
+  .genie-live-control {
+    display: inline-flex;
+    min-height: 2.5rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    border-radius: 0.8rem;
+    border: 1px solid rgb(255 255 255 / 0.15);
+    background: rgb(255 255 255 / 0.07);
+    padding: 0.5rem 0.75rem;
+    color: #fff7ed;
+    font-size: 0.75rem;
+    font-weight: 600;
+    transition:
+      background-color 160ms ease,
+      border-color 160ms ease;
+  }
+
+  .genie-live-icon-button {
+    width: 2.25rem;
+    padding: 0.5rem;
+  }
+
+  .genie-live-icon-button:hover,
+  .genie-live-control:hover {
+    border-color: rgb(253 186 116 / 0.7);
+    background: rgb(255 255 255 / 0.13);
+  }
+
+  .genie-live-light-icon {
+    display: grid;
+    height: 2.25rem;
+    width: 2.25rem;
+    place-items: center;
+    border-radius: 0.75rem;
+    color: #57534e;
+  }
+
+  .genie-live-light-icon:hover {
+    background: #f5f5f4;
+    color: #1c1917;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .genie-live-glow,
+    .genie-live-shell * {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
   .food-image {
     background-position: center;
     background-size: cover;

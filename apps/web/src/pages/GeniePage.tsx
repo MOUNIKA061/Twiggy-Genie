@@ -1,12 +1,12 @@
 import type { GenieRecommendationItem } from '@twiggy/shared';
 import { History, MessageSquare, ShoppingBag, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CartPanel } from '../components/cart/CartPanel.js';
 import { ChatComposer } from '../components/genie/ChatComposer.js';
 import { ChatSidebar } from '../components/genie/ChatSidebar.js';
+import { GenieLiveExperience } from '../components/genie/GenieLiveExperience.js';
 import { MessageList } from '../components/genie/MessageList.js';
-import { VoiceMode } from '../components/genie/VoiceMode.js';
 import { Badge } from '../components/ui/Badge.js';
 import { Alert } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
@@ -24,11 +24,14 @@ export function GeniePage() {
 
 function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { profile } = useAuth();
   const [searchParams] = useSearchParams();
+  const isLiveRoute = location.pathname.startsWith('/genie/live');
   const cartState = useCart();
   const genie = useGenieChat(routeChatId, {
     onConversationCreated: (newId) => {
-      navigate(`/genie/${newId}`, { replace: true });
+      navigate(isLiveRoute ? `/genie/live/${newId}` : `/genie/${newId}`, { replace: true });
     },
   });
   const voice = useVoiceSession({
@@ -42,33 +45,37 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
   const [mobileTab, setMobileTab] = useState<'chat' | 'history' | 'cart'>('chat');
   const [cartExpanded, setCartExpanded] = useState(false);
   const sentPromptRef = useRef<string | null>(null);
+  const autoStartRef = useRef(false);
   const hasCartItems = (cartState.cart?.item_count ?? 0) > 0;
   const showDesktopCart = hasCartItems || cartExpanded || Boolean(genie.pendingApproval);
 
   useEffect(() => {
     const prompt = searchParams.get('prompt')?.trim();
-    if (
-      !prompt ||
-      sentPromptRef.current === prompt ||
-      genie.isStreaming ||
-      genie.messages.length > 0
-    )
-      return;
+    if (!prompt || sentPromptRef.current === prompt || genie.isStreaming) return;
     sentPromptRef.current = prompt;
     void genie.sendMessage(prompt);
   }, [searchParams, genie]);
 
+  useEffect(() => {
+    if (!isLiveRoute || searchParams.get('start') !== '1' || autoStartRef.current || voice.isOpen)
+      return;
+    autoStartRef.current = true;
+    // The explicit Ask Genie click is the initiating user interaction. If the browser does
+    // not preserve that activation across navigation, the Start talking control remains visible.
+    void voice.startSession();
+  }, [isLiveRoute, searchParams, voice]);
+
   const handleSelectConversation = (id: string) => {
     if (voice.isOpen) voice.endSession();
     genie.selectConversation(id);
-    navigate(`/genie/${id}`);
+    navigate(isLiveRoute ? `/genie/live/${id}` : `/genie/${id}`);
     setMobileTab('chat');
   };
 
   const handleNewChat = () => {
     if (voice.isOpen) voice.endSession();
     genie.startNewChat();
-    navigate('/genie');
+    navigate(isLiveRoute ? '/genie/live' : '/genie');
     setMobileTab('chat');
   };
 
@@ -77,6 +84,52 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
       `Add ${item.dish_name} (dish_id ${item.dish_id}) from ${item.restaurant_name} to my cart.`,
     );
   };
+
+  const switchToChat = () => {
+    if (voice.isOpen) voice.endSession();
+    navigate(genie.activeConversationId ? `/genie/${genie.activeConversationId}` : '/genie');
+  };
+
+  if (isLiveRoute) {
+    return (
+      <GenieLiveExperience
+        profile={profile}
+        cartState={cartState}
+        conversations={genie.conversations}
+        activeConversationId={genie.activeConversationId}
+        isLoadingConversations={genie.isLoadingConversations}
+        messages={genie.messages}
+        state={voice.state}
+        audioLevel={voice.audioLevel}
+        language={voice.language}
+        isOpen={voice.isOpen}
+        isMicMuted={voice.isMicMuted}
+        isSpeakerMuted={voice.isSpeakerMuted}
+        interimTranscript={voice.interimTranscript}
+        lastUserTranscript={voice.lastUserTranscript}
+        lastSpokenReply={voice.lastSpokenReply}
+        progressText={genie.progressText}
+        errorMessage={voice.errorMessage ?? genie.error?.message}
+        speechSupported={voice.speechSupported}
+        pendingApproval={genie.pendingApproval}
+        isApproving={genie.isApproving}
+        onStart={() => void voice.startSession()}
+        onEnd={voice.endSession}
+        onInterrupt={voice.interrupt}
+        onToggleMic={voice.toggleMicMute}
+        onToggleSpeaker={voice.toggleSpeakerMute}
+        onLanguageChange={voice.setLanguage}
+        onSwitchToChat={switchToChat}
+        onNewChat={handleNewChat}
+        onSelectConversation={handleSelectConversation}
+        onDeleteConversation={(id) => void genie.deleteConversation(id)}
+        onAddRecommendation={handleAddRecommendation}
+        onApprovalAction={(confirmationId, action) =>
+          void genie.submitApproval(confirmationId, action)
+        }
+      />
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -170,30 +223,6 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
             ) : null}
           </div>
 
-          {voice.isOpen ? (
-            <VoiceMode
-              state={voice.state}
-              language={voice.language}
-              isMicMuted={voice.isMicMuted}
-              isSpeakerMuted={voice.isSpeakerMuted}
-              interimTranscript={voice.interimTranscript}
-              lastUserTranscript={voice.lastUserTranscript}
-              lastSpokenReply={voice.lastSpokenReply}
-              progressText={genie.progressText}
-              errorMessage={voice.errorMessage}
-              speechSupported={voice.speechSupported}
-              synthesisSupported={voice.synthesisSupported}
-              pendingApproval={null}
-              isApproving={genie.isApproving}
-              onLanguageChange={voice.setLanguage}
-              onToggleMic={voice.toggleMicMute}
-              onToggleSpeaker={voice.toggleSpeakerMute}
-              onInterrupt={voice.interrupt}
-              onEnd={voice.endSession}
-              onApprovalAction={(confId, action) => void genie.submitApproval(confId, action)}
-            />
-          ) : null}
-
           {genie.isLoadingMessages ? (
             <div className="flex flex-1 items-center justify-center p-6 text-xs text-stone-500">
               Loading conversation…
@@ -217,7 +246,13 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
               isVoiceLiveOpen={voice.isOpen}
               onSend={(text) => void genie.sendMessage(text)}
               onStop={genie.stopGeneration}
-              onStartVoiceLive={() => void voice.startSession()}
+              onStartVoiceLive={() =>
+                navigate(
+                  genie.activeConversationId
+                    ? `/genie/live/${genie.activeConversationId}`
+                    : '/genie/live?start=1',
+                )
+              }
             />
           </div>
         </section>

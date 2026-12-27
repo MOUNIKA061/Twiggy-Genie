@@ -18,7 +18,7 @@ import { useCart } from '../hooks/useCart.js';
 const NAV_ITEMS = [
   { to: '/', label: 'Home', end: true },
   { to: '/restaurants', label: 'Restaurants' },
-  { to: '/genie', label: 'Genie' },
+  { to: '/genie/live', label: 'Genie' },
   { to: '/orders', label: 'Orders' },
 ] as const;
 

@@ -54,7 +54,9 @@ export function HomePage() {
 
   const submitPrompt = () => {
     const value = prompt.trim();
-    navigate(value ? `/genie?prompt=${encodeURIComponent(value)}` : '/genie');
+    navigate(
+      value ? `/genie/live?prompt=${encodeURIComponent(value)}&start=1` : '/genie/live?start=1',
+    );
   };
 
   return (
