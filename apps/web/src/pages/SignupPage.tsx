@@ -7,6 +7,7 @@ import { Alert, Input, Label } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useCooldown } from '../hooks/useCooldown.js';
 import { RESEND_COOLDOWN_SECONDS } from '../lib/authErrors.js';
+import { maskEmailAddress } from '../lib/authRedirect.js';
 
 export function SignupPage() {
   const { status, profile, profileLoading, signUp, resendConfirmationEmail } = useAuth();
@@ -53,8 +54,8 @@ export function SignupPage() {
   if (pendingEmail)
     return (
       <AuthShell
-        title="Check your email"
-        description={`We sent a verification link to ${pendingEmail}. Verify it before signing in.`}
+        title="Check your inbox"
+        description={`We've sent a verification link to ${maskEmailAddress(pendingEmail)}. Verify your email to start using Genie.`}
       >
         <div className="space-y-4">
           <span className="grid h-11 w-11 place-items-center rounded-xl bg-brand-50 text-brand-700">
@@ -63,8 +64,8 @@ export function SignupPage() {
           {error ? <Alert variant="error">{error}</Alert> : null}
           {notice ? <Alert variant="success">{notice}</Alert> : null}
           <p className="text-sm text-stone-600">
-            Check your inbox and spam folder. It can take a moment for a verification email to
-            arrive.
+            Check your inbox and spam or junk folder. It can take a moment for a verification email
+            to arrive. You will not be able to use Genie, your cart, or checkout until verified.
           </p>
           <Button
             variant="secondary"

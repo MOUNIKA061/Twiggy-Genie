@@ -129,6 +129,14 @@ describe('Structured conversation memory & pivot reset', () => {
     expect(constraints.maxBudgetInr).toBeUndefined();
   });
 
+  it('treats a direct new craving as a category pivot without needing the word instead', () => {
+    const history = [makeUserMsg('Find spicy biryani under ₹300', 1)];
+    const constraints = extractActiveConstraints(history, 'Something sweet, please.');
+    expect(constraints.requiredCategories).toEqual(['dessert']);
+    expect(constraints.spicyPreference).toBeUndefined();
+    expect(constraints.maxBudgetInr).toBeUndefined();
+  });
+
   it('keeps dessert category when user updates temporary budget ("Change budget to ₹200")', () => {
     const history = [
       makeUserMsg('Find spicy food under ₹300', 1),

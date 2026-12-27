@@ -6,6 +6,9 @@ import { HomePage } from '../pages/HomePage.js';
 
 // Route-level code splitting keeps the initial landing bundle lean while preserving
 // instant navigation, auth guards, and /genie/:chatId restoration.
+const AuthCallbackPage = lazy(() =>
+  import('../pages/AuthCallbackPage.js').then((m) => ({ default: m.AuthCallbackPage })),
+);
 const DevelopersPage = lazy(() =>
   import('../pages/DevelopersPage.js').then((m) => ({ default: m.DevelopersPage })),
 );
@@ -64,6 +67,7 @@ export function AppRoutes() {
           <Route index element={<HomePage />} />
           <Route path="login" element={<LoginPage />} />
           <Route path="signup" element={<SignupPage />} />
+          <Route path="auth/callback" element={<AuthCallbackPage />} />
           <Route path="forgot-password" element={<ForgotPasswordPage />} />
           <Route path="reset-password" element={<ResetPasswordPage />} />
 

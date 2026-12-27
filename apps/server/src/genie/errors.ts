@@ -42,7 +42,7 @@ export function classifyAiProviderError(err: unknown): ClassifiedGenieError {
     return {
       code: 'AI_AUTH_INVALID',
       message:
-        'AI provider credentials are invalid or unauthorized. Please check server configuration.',
+        'Genie could not reach an AI provider right now. Please try again, or check your cart before retrying an order action.',
       recoverable: false,
       statusCode: 503,
     };

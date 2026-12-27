@@ -127,7 +127,20 @@ function isPivotDiscoveryTurn(lower: string, turnCats: string[]): boolean {
   // unless it explicitly connects with a follow-up combo cue ("and", "also", "with").
   const isFreshSearch = /^(?:please\s+)?(?:show|find|get|give|i want|search)\b/.test(lower);
   const isComboConnect = /\b(also|plus|with|and a|and some)\b/.test(lower);
-  return isFreshSearch && !isComboConnect && (turnCats.length === 1 || /\bpizza\b/.test(lower));
+  if (isComboConnect) return false;
+
+  // A direct craving such as "something sweet" is a new food task even when it
+  // does not begin with a search verb. Without this, an earlier main/spicy turn
+  // could leak into a dessert request and let historical rankings win.
+  const isStandaloneCategoryCraving =
+    turnCats.length === 1 &&
+    /\b(something|want|craving|feel like|mood for|dessert|sweet|drink|beverage|breakfast|snack|biryani|pizza|dosa)\b/.test(
+      lower,
+    );
+  return (
+    (isFreshSearch && (turnCats.length === 1 || /\bpizza\b/.test(lower))) ||
+    isStandaloneCategoryCraving
+  );
 }
 
 export function extractActiveConstraints(

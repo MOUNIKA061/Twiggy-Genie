@@ -101,6 +101,9 @@ export function resolveOrderedAiProviders(
 }
 
 const FAILOVER_ELIGIBLE_CODES = new Set([
+  // Credentials are scoped to one provider. A misconfigured primary must not
+  // prevent a separately configured fallback from serving a read-only turn.
+  'AI_AUTH_INVALID',
   'AI_RATE_LIMITED',
   'AI_QUOTA_EXCEEDED',
   'AI_TIMEOUT',

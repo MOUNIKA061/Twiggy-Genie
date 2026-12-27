@@ -19,8 +19,8 @@ export function formatAuthError(
     return 'Too many email requests right now. Please wait a minute before trying again.';
   }
 
-  if (lower.includes('email not confirmed')) {
-    return 'Please confirm your email address using the link we sent before signing in.';
+  if (lower.includes('email not confirmed') || lower.includes('email_not_confirmed')) {
+    return 'Please verify your email before signing in.';
   }
 
   if (

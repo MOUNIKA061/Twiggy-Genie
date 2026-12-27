@@ -10,6 +10,7 @@ interface VoiceOrbProps {
 
 const STATE_LABELS: Record<VoiceSessionState, string> = {
   idle: 'Ready',
+  welcoming: 'Getting ready to speak',
   requesting_permission: 'Requesting microphone…',
   listening: 'Listening…',
   transcribing: 'Heard you…',

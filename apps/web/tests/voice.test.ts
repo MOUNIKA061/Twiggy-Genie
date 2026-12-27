@@ -1,6 +1,7 @@
 import type { GenieRecommendationItem } from '@twiggy/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  buildLocalVoiceWelcome,
   buildConciseSpokenDiscoverySummary,
   classifyVoiceApprovalUtterance,
   formatTextForSpeech,
@@ -8,6 +9,15 @@ import {
 } from '../src/lib/voiceFormat.js';
 
 describe('Phase 7 voice formatting, approval safety & sentence chunking', () => {
+  it('builds the new-session welcome locally without an agent request', () => {
+    expect(buildLocalVoiceWelcome('Mounika Rao')).toBe(
+      'Hey Mounika! Good to have you here. What are you craving today?',
+    );
+    expect(buildLocalVoiceWelcome(null)).toBe(
+      'Hey! Good to have you here. What are you craving today?',
+    );
+  });
+
   it('strips Markdown, tables, UUIDs, and technical tokens while keeping factual values exact', () => {
     const raw =
       'Order **7cd733bc-a56a-4597-a469-db260324a9c9** from **Dosa Hub** (dish_id D0001): ₹250, ~28m ETA, 4.8★ — **PREPARING**';

@@ -105,6 +105,20 @@ export function createSupabaseJwtVerifier(env: EnvConfig): SupabaseJwtVerifier {
       });
     }
 
+    // Authoritative email verification check using Supabase Auth's server-verified timestamps
+    // (never trusts client-editable user_metadata or localStorage flags).
+    // Synthetic evaluation accounts created server-side via POST /api/eval/token set
+    // email_confirm: true and authenticate via twg_mcp_ tokens, so they stay unaffected.
+    const confirmedAt =
+      user.email_confirmed_at ?? (user as { confirmed_at?: string | null }).confirmed_at ?? null;
+    if (!confirmedAt) {
+      throw new AppError({
+        statusCode: 403,
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Please verify your email before signing in.',
+      });
+    }
+
     const authenticatedUser: AuthenticatedUser = {
       userId: user.id,
       authMethod: 'supabase_jwt',

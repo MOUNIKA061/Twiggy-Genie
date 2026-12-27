@@ -7,10 +7,8 @@ import { Alert, Input, Label } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useCooldown } from '../hooks/useCooldown.js';
 import { parseAuthLinkError, RESEND_COOLDOWN_SECONDS } from '../lib/authErrors.js';
+import { sanitizeNextPath } from '../lib/authRedirect.js';
 
-function safePath(value: string | null) {
-  return value && value.startsWith('/') && !value.startsWith('//') ? value : null;
-}
 export function LoginPage() {
   const { status, profile, profileLoading, signIn, resendConfirmationEmail } = useAuth();
   const [params] = useSearchParams();
@@ -27,7 +25,11 @@ export function LoginPage() {
   if (status === 'authenticated' && !profileLoading)
     return (
       <Navigate
-        to={profile?.is_complete ? (safePath(params.get('next')) ?? '/genie') : '/onboarding'}
+        to={
+          profile?.is_complete
+            ? (sanitizeNextPath(params.get('next')) ?? '/genie/live')
+            : '/onboarding'
+        }
         replace
       />
     );

@@ -1,4 +1,4 @@
-import { Hand, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react';
+import { Hand, Mic, MicOff, Square, Volume2, VolumeX } from 'lucide-react';
 import type { VoiceLanguageOption, VoiceSessionState } from '../../lib/voiceFormat.js';
 import { Button } from '../ui/Button.js';
 
@@ -85,8 +85,8 @@ export function VoiceControls({
         onClick={onEnd}
         aria-label="End Genie Live voice mode"
       >
-        <PhoneOff className="h-4 w-4" aria-hidden="true" />
-        End
+        <Square className="h-3.5 w-3.5" aria-hidden="true" />
+        End session
       </Button>
     </div>
   );
