@@ -367,7 +367,12 @@ export function issueStoredMcpToken(
 export function createInMemoryCommerceClient(
   store: InMemoryCommerceStore,
   getNow: () => Date = () => new Date(),
+  { hasProfilePreferences = true } = {},
 ): SupabaseClient {
+  const missingPreferences = {
+    code: '42703',
+    message: 'column profiles.preferences does not exist',
+  };
   const client = {
     from(table: string) {
       if (table === 'mcp_tokens') {
@@ -469,11 +474,14 @@ export function createInMemoryCommerceClient(
 
       if (table === 'profiles') {
         return {
-          select() {
+          select(columns = '') {
             return {
               eq(_c: string, userId: string) {
                 return {
                   async maybeSingle() {
+                    if (!hasProfilePreferences && columns.includes('preferences')) {
+                      return { data: null, error: missingPreferences };
+                    }
                     return { data: store.profiles.get(userId) ?? null, error: null };
                   },
                 };
@@ -506,9 +514,15 @@ export function createInMemoryCommerceClient(
             return {
               eq(_c: string, userId: string) {
                 return {
-                  select() {
+                  select(columns = '') {
                     return {
                       async single() {
+                        if (
+                          !hasProfilePreferences &&
+                          (columns.includes('preferences') || 'preferences' in patch)
+                        ) {
+                          return { data: null, error: missingPreferences };
+                        }
                         const existing = store.profiles.get(userId);
                         if (!existing) {
                           return { data: null, error: { message: 'Profile not found' } };

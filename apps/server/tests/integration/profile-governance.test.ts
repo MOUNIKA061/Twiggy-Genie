@@ -39,9 +39,9 @@ function parseSseEvents(raw: string): Array<{ type: string; [key: string]: unkno
     .map((d) => JSON.parse(d) as { type: string; [key: string]: unknown });
 }
 
-function makeApp() {
+function makeApp(hasProfilePreferences = true) {
   const store = seedMcpCommerceStore();
-  const adminClient = createInMemoryCommerceClient(store);
+  const adminClient = createInMemoryCommerceClient(store, undefined, { hasProfilePreferences });
   const env = parseEnv({ NODE_ENV: 'test', LOG_LEVEL: 'silent' });
   const usage = {
     inputTokens: { total: 40, noCache: 40, cacheRead: 0, cacheWrite: 0 },
@@ -111,6 +111,25 @@ function makeApp() {
 }
 
 describe('Profile governance, preference conflicts, revocation & MCP isolation', () => {
+  it('preserves onboarding writes on the legacy schema and rejects unsaved preference changes', async () => {
+    const h = makeApp(false);
+    const headers = { Authorization: 'Bearer jwt-a' };
+    const saved = await request(h.app)
+      .patch('/api/profile')
+      .set(headers)
+      .send({ display_name: 'Legacy onboarding', diet: 'veg' });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ display_name: 'Legacy onboarding', preferences: {} });
+
+    const unsupported = await request(h.app)
+      .patch('/api/profile')
+      .set(headers)
+      .send({ display_name: 'Must not partially save', preferences: { avoid_desserts: true } });
+    expect(unsupported.status).toBe(503);
+    expect(unsupported.body.error.code).toBe('PROFILE_PREFERENCES_UNAVAILABLE');
+    expect(h.store.profiles.get(MCP_TEST_USER_A)?.display_name).toBe('Legacy onboarding');
+  });
+
   it('handles avoid_desserts conflict accept & decline without modifying profile or authorizing checkout', async () => {
     const h = makeApp();
     await h.start();

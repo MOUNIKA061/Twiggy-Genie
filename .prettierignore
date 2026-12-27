@@ -2,6 +2,7 @@ node_modules
 dist
 build
 coverage
+.worktrees/
 package-lock.json
 data/
 supabase/config.jsonc

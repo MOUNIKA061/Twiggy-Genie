@@ -29,7 +29,10 @@ afterEach(async () => {
   }
 });
 
-async function setupHarness(initialTime = new Date('2026-12-26T10:00:00.000Z')) {
+async function setupHarness(
+  initialTime = new Date('2026-12-26T10:00:00.000Z'),
+  lifecycleMode: 'normal' | 'demo' = 'demo',
+) {
   let currentTime = initialTime;
   const store = seedMcpCommerceStore(initialTime);
   const adminClient = createInMemoryCommerceClient(store, () => currentTime);
@@ -43,6 +46,7 @@ async function setupHarness(initialTime = new Date('2026-12-26T10:00:00.000Z')) 
     LOG_LEVEL: 'silent',
     CONFIRMATION_TTL_SECONDS: '300',
     HIGH_VALUE_ORDER_THRESHOLD: '2000',
+    ORDER_SIM_MODE: lifecycleMode,
   });
 
   const app = createApp({
@@ -89,6 +93,31 @@ async function setupHarness(initialTime = new Date('2026-12-26T10:00:00.000Z')) 
 }
 
 describe('MCP commerce flow, safety guardrails, and REST consistency', () => {
+  it('uses the configured normal lifecycle for both tracking and cancellation', async () => {
+    const h = await setupHarness(undefined, 'normal');
+    const client = await h.connect(h.tokenA);
+    const added = await client.callTool({
+      name: 'add_to_cart',
+      arguments: { dish_id: 'D0001', quantity: 1 },
+    });
+    expect(added.isError).toBeFalsy();
+    const preview = await client.callTool({ name: 'preview_order', arguments: {} });
+    const { confirmation_id } = preview.structuredContent as { confirmation_id: string };
+    const placement = await client.callTool({
+      name: 'place_order',
+      arguments: { confirmation_id },
+    });
+    expect(placement.isError).toBeFalsy();
+    const { order_id } = placement.structuredContent as { order_id: string };
+    h.advanceSeconds(91);
+    const tracked = await client.callTool({ name: 'track_order', arguments: { order_id } });
+    expect(tracked.structuredContent).toMatchObject({
+      status: expect.stringMatching(/^(PLACED|ACCEPTED)$/),
+    });
+    const cancelled = await client.callTool({ name: 'cancel_order', arguments: { order_id } });
+    expect(cancelled.structuredContent).toMatchObject({ status: 'CANCELLED' });
+  });
+
   it('executes full workflow end-to-end and isolates prompt-injection descriptions as untrusted data', async () => {
     const h = await setupHarness();
     const client = await h.connect(h.tokenA);

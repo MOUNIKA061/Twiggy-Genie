@@ -37,6 +37,23 @@ function toggleItem<T>(list: readonly T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 }
 
+function normalizePreferences(prefs: SoftPreferences) {
+  return {
+    avoid_desserts: prefs.avoid_desserts ?? false,
+    low_sugar: prefs.low_sugar ?? false,
+    less_oily_or_fried: prefs.less_oily_or_fried ?? false,
+    light_meals: prefs.light_meals ?? false,
+    preferred_spice_level: prefs.preferred_spice_level ?? null,
+    preferred_cuisines: prefs.preferred_cuisines ?? [],
+    avoid_cuisines: prefs.avoid_cuisines ?? [],
+    preferred_meal_categories: prefs.preferred_meal_categories ?? [],
+    preferred_delivery_minutes: prefs.preferred_delivery_minutes ?? null,
+    delivery_instructions: prefs.delivery_instructions ?? null,
+    language: prefs.language ?? 'en-IN',
+    voice_output: prefs.voice_output ?? true,
+  };
+}
+
 function ProfileForm({
   profile,
   email,
@@ -147,6 +164,22 @@ function ProfileForm({
 
     setSaving(true);
     try {
+      const preferences = normalizePreferences({
+        avoid_desserts: avoidDesserts,
+        low_sugar: lowSugar,
+        less_oily_or_fried: lessOily,
+        light_meals: lightMeals,
+        preferred_spice_level: preferredSpice || null,
+        preferred_cuisines: preferredCuisines,
+        avoid_cuisines: avoidCuisines,
+        preferred_meal_categories: mealCategories,
+        preferred_delivery_minutes: parsedEta,
+        delivery_instructions: deliveryInstructions.trim() || null,
+        language,
+        voice_output: voiceOutput,
+      });
+      const preferencesChanged =
+        JSON.stringify(preferences) !== JSON.stringify(normalizePreferences(initialPrefs));
       await patchOwnProfile(accessToken, {
         display_name: displayName.trim() || null,
         city: city || null,
@@ -154,20 +187,7 @@ function ProfileForm({
         allergens,
         default_budget_inr: parsedBudget,
         address: address.trim() || null,
-        preferences: {
-          avoid_desserts: avoidDesserts,
-          low_sugar: lowSugar,
-          less_oily_or_fried: lessOily,
-          light_meals: lightMeals,
-          preferred_spice_level: preferredSpice || null,
-          preferred_cuisines: preferredCuisines,
-          avoid_cuisines: avoidCuisines,
-          preferred_meal_categories: mealCategories,
-          preferred_delivery_minutes: parsedEta,
-          delivery_instructions: deliveryInstructions.trim() || null,
-          language,
-          voice_output: voiceOutput,
-        },
+        ...(preferencesChanged ? { preferences } : {}),
       });
       await onSaved();
       if (userId) {

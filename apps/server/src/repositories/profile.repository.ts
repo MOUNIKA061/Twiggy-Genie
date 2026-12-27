@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Allergen, City, Diet, ProfileDbRow, SoftPreferences } from '@twiggy/shared';
 import { measureDbCall } from '../utils/requestTiming.js';
+import { AppError } from '../utils/errors.js';
 
 const LEGACY_PROFILE_SELECT_COLUMNS =
   'user_id, display_name, city, diet, allergens, default_budget_paise, address, latitude, longitude, is_eval_user, created_at, updated_at';
@@ -109,17 +110,22 @@ export async function updateProfileRow(
     .single();
 
   if (error) {
-    if (isMissingPreferencesColumnError(error) && 'preferences' in updates) {
-      const { preferences: _omit, ...legacyUpdates } = updates;
-      if (Object.keys(legacyUpdates).length === 0) {
-        return ensureProfileRow(client, userId);
+    if (isMissingPreferencesColumnError(error)) {
+      if (updates.preferences !== undefined) {
+        throw new AppError({
+          statusCode: 503,
+          code: 'PROFILE_PREFERENCES_UNAVAILABLE',
+          message: 'Food preferences cannot be saved yet. Try again after the service is updated.',
+        });
       }
-      const legacy = await client
-        .from('profiles')
-        .update(legacyUpdates)
-        .eq('user_id', userId)
-        .select(LEGACY_PROFILE_SELECT_COLUMNS)
-        .single();
+      const legacy = await measureDbCall(() =>
+        client
+          .from('profiles')
+          .update(updates)
+          .eq('user_id', userId)
+          .select(LEGACY_PROFILE_SELECT_COLUMNS)
+          .single(),
+      );
       if (legacy.error) throw legacy.error;
       return { ...(legacy.data as ProfileDbRow), preferences: {} };
     }
