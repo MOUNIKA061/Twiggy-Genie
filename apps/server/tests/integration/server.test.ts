@@ -24,6 +24,43 @@ function createTestApp(extraEnv: Record<string, string> = {}) {
 }
 
 describe('Twiggy server integration', () => {
+  it('allows the configured production frontend to preflight protected REST endpoints', async () => {
+    const productionFrontend = 'https://twiggy-genie-omega-puce.vercel.app';
+    const app = createTestApp({ FRONTEND_URL: productionFrontend });
+
+    for (const path of ['/api/profile', '/api/cart']) {
+      const preflight = await request(app)
+        .options(path)
+        .set('Origin', productionFrontend)
+        .set('Access-Control-Request-Method', 'GET')
+        .set('Access-Control-Request-Headers', 'Authorization, Content-Type');
+
+      // CORS must complete before authentication or route handlers run.
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers['access-control-allow-origin']).toBe(productionFrontend);
+      expect(preflight.headers['access-control-allow-methods']).toContain('GET');
+      expect(preflight.headers['access-control-allow-methods']).toContain('OPTIONS');
+      expect(preflight.headers['access-control-allow-headers']).toContain('Authorization');
+      expect(preflight.headers['access-control-allow-headers']).toContain('Content-Type');
+      expect(preflight.headers['access-control-allow-credentials']).toBe('true');
+    }
+  });
+
+  it('does not grant REST CORS headers to a disallowed origin', async () => {
+    const app = createTestApp({
+      FRONTEND_URL: 'https://twiggy-genie-omega-puce.vercel.app',
+    });
+
+    const preflight = await request(app)
+      .options('/api/profile')
+      .set('Origin', 'https://attacker.example')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'Authorization, Content-Type');
+
+    expect(preflight.headers['access-control-allow-origin']).toBeUndefined();
+    expect(preflight.headers['access-control-allow-credentials']).toBeUndefined();
+  });
+
   it('GET /health returns expected liveness payload and security headers', async () => {
     const app = createTestApp();
     const res = await request(app).get('/health');
