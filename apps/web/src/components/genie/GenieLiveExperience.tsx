@@ -15,11 +15,16 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CartHookState } from '../cart/CartPanel.js';
 import { CartPanel } from '../cart/CartPanel.js';
 import type { GenieChatItem } from '../../hooks/useGenieChat.js';
 import type { VoiceLanguageOption, VoiceSessionState } from '../../lib/voiceFormat.js';
+import {
+  isVoiceDiagnosticsEnabled,
+  subscribeVoiceDiagnostics,
+  type VoiceDiagnosticEntry,
+} from '../../lib/voiceDiagnostics.js';
 import { Button } from '../ui/Button.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { ChatSidebar } from './ChatSidebar.js';
@@ -122,11 +127,35 @@ export function GenieLiveExperience({
 }: GenieLiveExperienceProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<ReadonlyArray<VoiceDiagnosticEntry>>([]);
+  const [diagnosticsCopied, setDiagnosticsCopied] = useState(false);
+  const diagnosticsEnabled = isVoiceDiagnosticsEnabled();
   const firstName = profile?.display_name?.trim().split(/\s+/)[0] ?? 'there';
   const recommendations = latestRecommendations(messages);
   const orders = latestOrders(messages);
   const canInterrupt = state === 'speaking' || state === 'thinking' || state === 'executing';
   const transcript = interimTranscript || lastUserTranscript;
+
+  useEffect(() => subscribeVoiceDiagnostics(setDiagnostics), []);
+
+  const copyDiagnostics = async () => {
+    const report = JSON.stringify(
+      {
+        generated_at: new Date().toISOString(),
+        note: 'Twiggy Genie voice lifecycle metadata. No transcripts, credentials, tokens, or request bodies are included.',
+        events: diagnostics,
+      },
+      null,
+      2,
+    );
+    try {
+      await navigator.clipboard.writeText(report);
+      setDiagnosticsCopied(true);
+      window.setTimeout(() => setDiagnosticsCopied(false), 1800);
+    } catch {
+      setDiagnosticsCopied(false);
+    }
+  };
 
   return (
     <div className="genie-live-shell relative -mx-4 -my-6 min-h-[calc(100vh-4rem)] overflow-hidden px-4 py-4 sm:-mx-6 sm:-my-9 sm:px-6 sm:py-6 lg:-mx-8 lg:px-8">
@@ -290,6 +319,42 @@ export function GenieLiveExperience({
                 ) : null}
               </div>
             </details>
+
+            {diagnosticsEnabled ? (
+              <details className="mt-3 w-full max-w-2xl rounded-2xl border border-amber-200/20 bg-amber-100/[0.06] text-left">
+                <summary className="cursor-pointer list-none px-4 py-3 text-xs font-semibold text-amber-100">
+                  Voice diagnostics (sanitized)
+                </summary>
+                <div className="border-t border-amber-200/15 px-4 py-3">
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <p className="text-xs text-amber-50/80">
+                      Lifecycle events only — speech content is never recorded here.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void copyDiagnostics()}
+                      className="shrink-0 rounded-lg border border-amber-200/30 px-2 py-1 text-xs font-semibold text-amber-100 hover:bg-amber-100/10"
+                    >
+                      {diagnosticsCopied ? 'Copied' : 'Copy report'}
+                    </button>
+                  </div>
+                  <ol className="max-h-36 space-y-1 overflow-y-auto font-mono text-[11px] text-stone-300">
+                    {diagnostics.length ? (
+                      diagnostics.map((entry, index) => (
+                        <li key={`${entry.at}-${index}`}>
+                          {entry.at.slice(11, 19)} · {entry.event}
+                          {Object.keys(entry.detail).length
+                            ? ` ${JSON.stringify(entry.detail)}`
+                            : ''}
+                        </li>
+                      ))
+                    ) : (
+                      <li>Waiting for voice activity…</li>
+                    )}
+                  </ol>
+                </div>
+              </details>
+            ) : null}
 
             {pendingApproval ? (
               <div className="mt-6 w-full max-w-xl text-left">
