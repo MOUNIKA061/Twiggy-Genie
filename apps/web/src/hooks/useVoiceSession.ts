@@ -11,6 +11,7 @@ import {
 import type { GenieSendResult } from './useGenieChat.js';
 import { useSpeechRecognition } from './useSpeechRecognition.js';
 import { useSpeechSynthesis } from './useSpeechSynthesis.js';
+import { voiceDiagnostic } from '../lib/voiceDiagnostics.js';
 
 export interface UseVoiceSessionOptions {
   conversationId?: string | undefined;
@@ -41,7 +42,8 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   const [lastSpokenReply, setLastSpokenReply] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isMicMuted, setIsMicMuted] = useState(false);
-  const [audioLevel, setAudioLevel] = useState(0);
+  const [needsUserResume, setNeedsUserResume] = useState(false);
+  const audioLevel = 0;
 
   const sessionEpochRef = useRef(0);
   const userActiveRef = useRef(false);
@@ -52,51 +54,17 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   const languageRef = useRef(language);
   const recStopRef = useRef<() => void>(() => {});
   const startListeningRef = useRef<() => void>(() => {});
-  const audioStreamRef = useRef<MediaStream | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const audioFrameRef = useRef<number | null>(null);
-
-  const stopAudioMeter = useCallback(() => {
-    if (audioFrameRef.current !== null) {
-      cancelAnimationFrame(audioFrameRef.current);
-      audioFrameRef.current = null;
-    }
-    audioStreamRef.current?.getTracks().forEach((track) => track.stop());
-    audioStreamRef.current = null;
-    void audioContextRef.current?.close().catch(() => undefined);
-    audioContextRef.current = null;
-    setAudioLevel(0);
-  }, []);
-
-  const startAudioMeter = useCallback((stream: MediaStream) => {
-    audioStreamRef.current = stream;
-    const AudioContextCtor = window.AudioContext;
-    if (!AudioContextCtor) return;
-    try {
-      const context = new AudioContextCtor();
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 64;
-      context.createMediaStreamSource(stream).connect(analyser);
-      audioContextRef.current = context;
-      const samples = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        analyser.getByteTimeDomainData(samples);
-        const mean =
-          samples.reduce((total, value) => total + Math.abs(value - 128), 0) / samples.length;
-        setAudioLevel(Math.min(1, mean / 40));
-        audioFrameRef.current = requestAnimationFrame(tick);
-      };
-      tick();
-    } catch {
-      // Voice recognition remains available when an analyser is unsupported.
-    }
-  }, []);
+  const backgroundPausedRef = useRef(false);
 
   useEffect(() => {
     optionsRef.current = options;
     languageRef.current = language;
     mutedRef.current = isMicMuted;
   });
+
+  useEffect(() => {
+    voiceDiagnostic('voice_state_transition', { state });
+  }, [state]);
 
   const synth = useSpeechSynthesis();
   const unmountCleanupRef = useRef<() => void>(() => {});
@@ -133,6 +101,11 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
         synth.speak(formatted, languageRef.current, () => {
           if (sessionEpochRef.current !== turnEpoch || !userActiveRef.current) return;
           processingTurnRef.current = false;
+          if (backgroundPausedRef.current) {
+            setNeedsUserResume(true);
+            setState('paused');
+            return;
+          }
           if (!mutedRef.current) {
             startListeningRef.current();
           } else {
@@ -197,6 +170,10 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
         synth.speak(quickAck, languageRef.current);
       }
 
+      voiceDiagnostic('backend_request_submission', {
+        characters: clean.length,
+        hasConversation: Boolean(optionsRef.current.conversationId),
+      });
       const result = await optionsRef.current.sendMessage(clean, {
         turnId: `voice-${crypto.randomUUID()}`,
       });
@@ -242,10 +219,29 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   const rec = useSpeechRecognition({
     lang: language,
     onFinalTranscript: (p) => void handleFinalTranscript(p),
+    onListeningChange: (listening) => {
+      if (!userActiveRef.current || mutedRef.current || processingTurnRef.current) return;
+      if (listening) {
+        setNeedsUserResume(false);
+        setState('listening');
+      } else {
+        setState('paused');
+      }
+    },
     onError: (code, message) => {
       if (!userActiveRef.current) return;
       setErrorMessage(message);
-      setState(code === 'unsupported' ? 'error' : 'paused');
+      const needsTap =
+        code === 'not-allowed' ||
+        code === 'service-not-allowed' ||
+        code === 'start_failed' ||
+        code === 'restart_failed';
+      setNeedsUserResume(needsTap);
+      setState(
+        code === 'unsupported' || code === 'not-allowed' || code === 'service-not-allowed'
+          ? 'error'
+          : 'paused',
+      );
     },
   });
 
@@ -263,14 +259,20 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
       return;
     }
     const ok = rec.start();
-    setState(ok ? 'listening' : 'error');
+    if (ok) {
+      // Recognition onstart is the sole authority for the visible Listening state.
+      setState('requesting_permission');
+    } else {
+      setNeedsUserResume(true);
+      setState('error');
+    }
   }, [rec]);
 
   useEffect(() => {
     startListeningRef.current = startListening;
   });
 
-  const startSession = useCallback(async () => {
+  const startSession = useCallback(() => {
     sessionEpochRef.current += 1;
     userActiveRef.current = true;
     processingTurnRef.current = false;
@@ -280,7 +282,15 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
     mutedRef.current = false;
     setLastUserTranscript('');
     setLastSpokenReply('');
+    setNeedsUserResume(false);
+    backgroundPausedRef.current = false;
     setState('requesting_permission');
+
+    voiceDiagnostic('voice_session_start_requested', {
+      secureContext: typeof window !== 'undefined' && window.isSecureContext,
+      recognitionSupported: rec.supported,
+      synthesisSupported: synth.supported,
+    });
 
     if (!rec.supported) {
       setErrorMessage(
@@ -289,37 +299,37 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
       setState('error');
       return;
     }
-
-    // Request explicit microphone permission once via getUserMedia before opening Web Speech API.
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        startAudioMeter(stream);
-      } catch {
-        userActiveRef.current = false;
-        setErrorMessage(
-          'Microphone permission denied. Enable microphone access to use Genie Live.',
-        );
-        setState('error');
-        return;
-      }
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      userActiveRef.current = false;
+      setErrorMessage(
+        'Voice requires a secure HTTPS connection. Open Twiggy Genie over HTTPS and try again.',
+      );
+      setState('error');
+      return;
     }
 
-    if (!userActiveRef.current) return;
+    // Both calls run in the direct Start Talking tap. Do not await getUserMedia here:
+    // awaiting a permission probe loses mobile user activation before recognition.start().
+    synth.prime();
+    if (navigator.permissions?.query) {
+      void navigator.permissions
+        .query({ name: 'microphone' as PermissionName })
+        .then((permission) => voiceDiagnostic('microphone_permission', { state: permission.state }))
+        .catch(() => voiceDiagnostic('microphone_permission', { state: 'unavailable' }));
+    }
     startListening();
-  }, [rec.supported, startAudioMeter, startListening]);
+  }, [rec.supported, startListening, synth]);
 
   const endSession = useCallback(() => {
     sessionEpochRef.current += 1;
     userActiveRef.current = false;
     processingTurnRef.current = false;
     rec.stop();
-    stopAudioMeter();
     synth.cancel();
     optionsRef.current.stopGeneration();
     setIsOpen(false);
     setState('ended');
-  }, [rec, stopAudioMeter, synth]);
+  }, [rec, synth]);
 
   const interrupt = useCallback(() => {
     sessionEpochRef.current += 1;
@@ -332,6 +342,14 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
       setState('paused');
     }
   }, [synth, startListening]);
+
+  const resumeSession = useCallback(() => {
+    if (!userActiveRef.current) return;
+    backgroundPausedRef.current = false;
+    setErrorMessage(null);
+    setNeedsUserResume(false);
+    startListening();
+  }, [startListening]);
 
   const toggleMicMute = useCallback(() => {
     setIsMicMuted((prev) => {
@@ -365,14 +383,28 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   }, [options.conversationId, endSession]);
 
   useEffect(() => {
+    const onVisibilityChange = () => {
+      if (!userActiveRef.current || document.visibilityState !== 'hidden') return;
+      backgroundPausedRef.current = true;
+      rec.stop();
+      synth.cancel();
+      processingTurnRef.current = false;
+      setNeedsUserResume(true);
+      setState('paused');
+      voiceDiagnostic('voice_session_backgrounded');
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [rec, synth]);
+
+  useEffect(() => {
     unmountCleanupRef.current = () => {
       sessionEpochRef.current += 1;
       userActiveRef.current = false;
       rec.stop();
       synth.cancel();
-      stopAudioMeter();
     };
-  }, [rec, stopAudioMeter, synth]);
+  }, [rec, synth]);
 
   useEffect(() => {
     return () => unmountCleanupRef.current();
@@ -390,11 +422,13 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
     lastSpokenReply,
     errorMessage,
     audioLevel,
+    needsUserResume,
     speechSupported: rec.supported,
     synthesisSupported: synth.supported,
     startSession,
     endSession,
     interrupt,
+    resumeSession,
     toggleMicMute,
     toggleSpeakerMute: synth.toggleMute,
   };

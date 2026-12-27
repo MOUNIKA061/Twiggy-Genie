@@ -14,6 +14,7 @@ export default tseslint.config(
       '**/coverage/**',
       'data/**',
       '.github/**',
+      '.worktrees/**',
     ],
   },
   js.configs.recommended,
