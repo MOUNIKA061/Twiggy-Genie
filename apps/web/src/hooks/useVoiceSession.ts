@@ -181,6 +181,22 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
       }
 
       setState('thinking');
+      // Truthful instant local acknowledgement (0 LLM tokens, never claims tool success early).
+      const lowerClean = clean.toLowerCase();
+      const quickAck = /\b(dessert|desserts|sweet|mithai|brownie|rasmalai|gulab jamun)\b/.test(
+        lowerClean,
+      )
+        ? 'Sure, let me look for desserts for you.'
+        : /\b(drink|drinks|beverage|chai|coffee|lassi|juice)\b/.test(lowerClean)
+          ? 'Sure, let me check drinks for you.'
+          : /\bpizza\b/.test(lowerClean)
+            ? 'Sure, let me check for pizza.'
+            : null;
+      if (quickAck && !mutedRef.current) {
+        setLastSpokenReply(quickAck);
+        synth.speak(quickAck, languageRef.current);
+      }
+
       const result = await optionsRef.current.sendMessage(clean, {
         turnId: `voice-${crypto.randomUUID()}`,
       });

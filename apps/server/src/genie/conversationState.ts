@@ -75,11 +75,61 @@ export function extractLastRecommendations(
 }
 
 /**
- * Persists active ordinary user constraints across turns (budget, ETA, multi-category
- * meal requirements like main + dessert, spice preference) so saying "order the best one"
- * never silently discards earlier constraints. Hard diet/allergen safety always lives in
- * the authoritative profile/backend guardrails.
+ * Extracts active temporary constraints for the CURRENT conversation with pivot awareness.
+ *
+ * Key invariant (fixes constraint leakage across unrelated pivots):
+ * - A pivot ("I want desserts instead", "actually show me drinks", "never mind",
+ *   "find pizza") CLEARS previous temporary food-category, spice, budget, and ETA
+ *   constraints unless restated in the new turn.
+ * - An explicit budget/ETA update ("change budget to ₹500") updates only that field.
+ * - Hard safety rules (saved diet & allergies) ALWAYS remain enforced via the profile
+ *   and backend guardrails — never stored only here.
  */
+function detectTurnCategories(
+  lower: string,
+): Array<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'> {
+  const cats: Array<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'> = [];
+  if (
+    /\b(dessert|desserts|sweet|sweets|gulab jamun|ice cream|kheer|halwa|brownie|cake|kulfi|rasmalai|custard|chikki|mithai)\b/.test(
+      lower,
+    )
+  ) {
+    cats.push('dessert');
+  }
+  if (
+    /\b(drink|drinks|beverage|beverages|lassi|chai|tea|coffee|juice|shake|mojito|soda|buttermilk)\b/.test(
+      lower,
+    )
+  ) {
+    cats.push('beverage');
+  }
+  if (/\b(main|meal|thali|biryani|rice|curry|roti|dinner|lunch|combo|pizza)\b/.test(lower)) {
+    cats.push('main');
+  }
+  if (
+    /\b(snack|snacks|chaat|samosa|momos|fries|sandwich|burger|pakora|dabeli|pani puri|bhel|pav bhaji)\b/.test(
+      lower,
+    )
+  ) {
+    cats.push('snack');
+  }
+  if (/\b(breakfast|dosa|idli|poha|upma|paratha|uttapam|medu vada|vada pav)\b/.test(lower)) {
+    cats.push('breakfast');
+  }
+  return cats;
+}
+
+function isPivotDiscoveryTurn(lower: string, turnCats: string[]): boolean {
+  if (/\b(instead|never mind|nevermind|forget that|start over|different category)\b/.test(lower)) {
+    return true;
+  }
+  // A fresh standalone search like "show me drinks" or "find pizza" starts a new discovery context
+  // unless it explicitly connects with a follow-up combo cue ("and", "also", "with").
+  const isFreshSearch = /^(?:please\s+)?(?:show|find|get|give|i want|search)\b/.test(lower);
+  const isComboConnect = /\b(also|plus|with|and a|and some)\b/.test(lower);
+  return isFreshSearch && !isComboConnect && (turnCats.length === 1 || /\bpizza\b/.test(lower));
+}
+
 export function extractActiveConstraints(
   messages: ReadonlyArray<ConversationMessage>,
   currentUserMessage: string,
@@ -91,15 +141,29 @@ export function extractActiveConstraints(
 
   let maxBudgetInr: number | undefined;
   let maxEtaMinutes: number | undefined;
-  const catSet = new Set<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'>();
+  let requiredCategories: Array<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'> = [];
   let spicyPreference: 'spicy' | 'mild' | undefined;
 
   for (const text of allUserTexts) {
-    const lower = text.toLowerCase();
+    const lower = text.trim().toLowerCase();
+    const turnCats = detectTurnCategories(lower);
+
+    // Clear stale temporary discovery constraints when the user pivots to a new request.
+    if (isPivotDiscoveryTurn(lower, turnCats)) {
+      maxBudgetInr = undefined;
+      maxEtaMinutes = undefined;
+      requiredCategories = [];
+      spicyPreference = undefined;
+    }
+
     const budgetMatch =
-      /(?:under|below|within|less than|budget)\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,5})/i.exec(lower) ??
-      /(\d{2,5})\s*(?:₹|rs\.?|rupees?)\s*(?:ke andar|under|below|max)/i.exec(lower);
-    if (budgetMatch?.[1]) {
+      /(?:under|below|within|less than|budget(?:\s+to|\s+of)?|to)\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,5})/i.exec(
+        lower,
+      ) ?? /(\d{2,5})\s*(?:₹|rs\.?|rupees?)\s*(?:ke andar|under|below|max)/i.exec(lower);
+    if (
+      budgetMatch?.[1] &&
+      /(?:under|below|within|less than|budget|₹|rs|rupee|ke andar)/.test(lower)
+    ) {
       const val = Number(budgetMatch[1]);
       if (val >= 50 && val <= 100_000) maxBudgetInr = val;
     }
@@ -110,38 +174,18 @@ export function extractActiveConstraints(
       if (val >= 5 && val <= 240) maxEtaMinutes = val;
     }
 
-    if (
-      /\b(dessert|sweet|gulab jamun|ice cream|kheer|halwa|brownie|cake|kulfi|rasmalai)\b/.test(
-        lower,
-      )
-    ) {
-      catSet.add('dessert');
-    }
-    if (
-      /\b(drink|drinks|beverage|lassi|chai|tea|coffee|juice|shake|mojito|soda|buttermilk)\b/.test(
-        lower,
-      )
-    ) {
-      catSet.add('beverage');
-    }
-    if (/\b(main|meal|thali|biryani|rice|curry|roti|dinner|lunch|combo)\b/.test(lower)) {
-      catSet.add('main');
-    }
-    if (/\b(snack|snacks|chaat|samosa|momos|fries|sandwich|burger|pakora)\b/.test(lower)) {
-      catSet.add('snack');
-    }
-    if (/\b(breakfast|dosa|idli|poha|upma|paratha|uttapam)\b/.test(lower)) {
-      catSet.add('breakfast');
+    if (turnCats.length > 0) {
+      requiredCategories = [...new Set([...requiredCategories, ...turnCats])];
     }
 
     if (/\b(spicy|hot|teekha)\b/.test(lower)) spicyPreference = 'spicy';
-    if (/\b(mild|less spicy|not spicy)\b/.test(lower)) spicyPreference = 'mild';
+    if (/\b(mild|less spicy|not spicy|kam spicy)\b/.test(lower)) spicyPreference = 'mild';
   }
 
   return {
     ...(maxBudgetInr !== undefined ? { maxBudgetInr } : {}),
     ...(maxEtaMinutes !== undefined ? { maxEtaMinutes } : {}),
-    requiredCategories: [...catSet],
+    requiredCategories,
     ...(spicyPreference ? { spicyPreference } : {}),
   };
 }

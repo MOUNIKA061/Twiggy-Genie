@@ -24,6 +24,7 @@ import {
 import { getRestaurantMenu, searchRestaurants } from '../services/catalog.service.js';
 import { listOrders } from '../services/order.service.js';
 import { isActiveOrderStatus, type OrderLifecycleOptions } from '../simulator/orderLifecycle.js';
+import { discoveryMenuCache } from '../utils/cache.js';
 import {
   findMultiRestaurantCombos,
   rankDishCandidates,
@@ -32,7 +33,11 @@ import {
   type CandidateDish,
   type RecommendationSortMode,
 } from './discovery.js';
-import type { MealContext } from './mealContext.js';
+import {
+  classifyDishMealCategory,
+  inferRequestedDishCategory,
+  type MealContext,
+} from './mealContext.js';
 import type { GenieMcpSession } from './mcpClient.js';
 
 export type GenieToolScope = 'discovery' | 'order' | 'cart' | 'full';
@@ -494,6 +499,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
           .array(z.enum(['breakfast', 'main', 'snack', 'dessert', 'beverage']))
           .max(4)
           .optional(),
+        category: z.enum(['breakfast', 'main', 'snack', 'dessert', 'beverage']).optional(),
         max_price: z.number().int().min(1).max(1_000_000).optional(),
         max_eta: z.number().int().min(1).max(240).optional(),
         min_spice: z.number().int().min(0).max(5).optional(),
@@ -523,14 +529,36 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
               ? cachedProfile
               : await findProfileByUserId(adminClient, userId);
 
+          const singleRequiredCategory =
+            args.required_categories && args.required_categories.length === 1
+              ? args.required_categories[0]
+              : undefined;
+          const requestedCategory =
+            args.category ??
+            singleRequiredCategory ??
+            (args.cuisine === 'Desserts' ? 'dessert' : undefined) ??
+            inferRequestedDishCategory(args.query) ??
+            null;
+
+          // If the user explicitly asked for a category like "desserts" without a specific
+          // dish name (e.g. "Gulab Jamun"), do NOT fail substring matching against dish names.
+          const isGenericCategoryToken =
+            sanitizedQuery !== undefined &&
+            /^(dessert|desserts|sweet|sweets|mithai|drink|drinks|beverage|beverages|breakfast|snack|snacks|main|mains)$/i.test(
+              sanitizedQuery.trim(),
+            );
+          const effectiveDishQuery = isGenericCategoryToken ? undefined : sanitizedQuery;
+          const effectiveCuisine =
+            args.cuisine ?? (requestedCategory === 'dessert' ? 'Desserts' : undefined);
+
           const searchRes = await searchRestaurants(
             adminClient,
             {
               ...(profile?.city ? { city: profile.city } : {}),
-              ...(args.cuisine ? { cuisine: args.cuisine } : {}),
+              ...(effectiveCuisine ? { cuisine: effectiveCuisine } : {}),
               open_now: true,
               page: 1,
-              limit: 6,
+              limit: requestedCategory === 'dessert' ? 8 : 6,
               sort: 'rating_desc',
             },
             profile
@@ -547,13 +575,18 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
 
           const targetRestaurants = searchRes.restaurants
             .filter((r) => !args.exclude_restaurant_id || r.id !== args.exclude_restaurant_id)
-            .slice(0, 4);
+            .slice(0, requestedCategory === 'dessert' ? 6 : 4);
 
-          // Fetch bounded menus WITHOUT query filter so we can also surface genuinely better
-          // alternatives when an explicit dish request matches!
+          // Bounded read-only discovery menu cache (never authoritative at checkout).
+          const safetyCacheKey = `${profile?.diet ?? 'none'}:${(profile?.allergens ?? []).slice().sort().join(',')}:${args.max_price ?? 'any'}:${args.max_spice ?? 'any'}`;
           const menuResults = await Promise.all(
-            targetRestaurants.map((r) =>
-              getRestaurantMenu(
+            targetRestaurants.map(async (r) => {
+              const cacheKey = `menu:${r.id}:${safetyCacheKey}`;
+              const cached = discoveryMenuCache.get(cacheKey);
+              if (cached) {
+                return cached as Awaited<ReturnType<typeof getRestaurantMenu>>;
+              }
+              const fresh = await getRestaurantMenu(
                 adminClient,
                 r.id,
                 {
@@ -570,14 +603,25 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
                     }
                   : {},
                 now(),
-              ),
-            ),
+              );
+              discoveryMenuCache.set(cacheKey, fresh);
+              return fresh;
+            }),
           );
 
           const poolCandidates: CandidateDish[] = [];
           for (const m of menuResults) {
             for (const d of m.dishes) {
               if (args.min_spice !== undefined && d.spice_level < args.min_spice) continue;
+              // Hard category relevance filter BEFORE ranking: desserts return ONLY desserts,
+              // drinks return ONLY beverages, etc.
+              if (
+                requestedCategory &&
+                (!args.required_categories || args.required_categories.length < 2) &&
+                classifyDishMealCategory(d.name) !== requestedCategory
+              ) {
+                continue;
+              }
               poolCandidates.push({
                 id: d.id,
                 name: d.name,
@@ -682,11 +726,29 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             };
           }
 
-          const exactPool = sanitizedQuery
+          const exactPool = effectiveDishQuery
             ? poolCandidates.filter((d) =>
-                d.name.toLowerCase().includes(sanitizedQuery.toLowerCase()),
+                d.name.toLowerCase().includes(effectiveDishQuery.toLowerCase()),
               )
             : poolCandidates;
+
+          // If a specific category or dish was requested and ZERO eligible dishes exist
+          // (e.g. "drinks", "pizza"), report honestly — NEVER substitute unrelated biryani/dosa.
+          if (exactPool.length === 0 && (requestedCategory || effectiveDishQuery)) {
+            const label = effectiveDishQuery ?? `${requestedCategory} items`;
+            recordEnd(meta, 'discover_dishes', true, `No eligible ${label} currently available.`);
+            return {
+              dish_count: 0,
+              restaurant_count: 0,
+              requested_category: requestedCategory,
+              blocking_reasons: [
+                `No eligible ${label} matched the current catalogue and safety filters.`,
+              ],
+              stop_hint:
+                'ZERO matches found for the requested dish/category. Tell the user honestly none are currently available. NEVER recommend unrelated categories like biryani or dosa.',
+              items: [],
+            };
+          }
 
           const sortMode: RecommendationSortMode = args.sort_mode ?? 'balanced';
           const ranked = rankDishCandidates(
@@ -697,12 +759,12 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
               ...(args.min_spice !== undefined ? { preferredMinSpice: args.min_spice } : {}),
               ...(args.max_spice !== undefined ? { preferredMaxSpice: args.max_spice } : {}),
               mealPeriod: mealContext.period,
-              explicitDishRequested: Boolean(sanitizedQuery),
+              explicitDishRequested: Boolean(effectiveDishQuery || requestedCategory),
               sortMode,
               preferRestaurantDiversity: true,
             },
             6,
-            sanitizedQuery ? poolCandidates : undefined,
+            effectiveDishQuery && !requestedCategory ? poolCandidates : undefined,
           );
 
           const fullRecs = [...ranked.exactMatches, ...ranked.relaxedAlternatives];

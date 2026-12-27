@@ -18,6 +18,7 @@ import { findDishById, findRestaurantById } from '../repositories/catalog.reposi
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import {
   addCartItem,
+  clearCart,
   getCart,
   removeCartItem,
   updateCartItemQty,
@@ -30,6 +31,14 @@ import {
 } from '../services/conversation.service.js';
 import { listOrders } from '../services/order.service.js';
 import { computeRemainingEtaMinutes, isActiveOrderStatus } from '../simulator/orderLifecycle.js';
+import { profileCache } from '../utils/cache.js';
+import {
+  buildLocalRecallReply,
+  isCapabilityQuestion,
+  isCasualSmallTalk,
+  isClearCartIntent,
+  isConversationRecallQuery,
+} from './intentRouter.js';
 import { loadActivePendingApproval } from './approvalController.js';
 import {
   buildBoundedModelHistory,
@@ -282,9 +291,8 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
   // Load conversation history early if turnId is provided for strict backend deduplication.
   const userMeta = options.turnId ? { turn_id: options.turnId } : {};
 
-  // Instant 0-token greeting fast path (no 8s LLM round trip just to say hello).
+  // Instant 0-token / 0-MCP / 0-profile-cart-order fast path for greetings.
   if (isSimpleGreeting(userMessage)) {
-    const mealCtx = resolveMealContext(nowFn());
     await appendConversationMessage(
       adminClient,
       userId,
@@ -292,7 +300,8 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       { role: 'user', content: userMessage, metadata: userMeta },
       nowFn(),
     );
-    const replyText = `Hi! It’s ${mealCtx.label.toLowerCase()} time — tell me what you feel like eating (and any budget or spice preference) and I’ll pick the best match for you.`;
+    const replyText =
+      'Hi! I’m Genie. Tell me what you’re in the mood for, or ask about your cart or orders.';
     emit({ type: 'text_delta', delta: replyText });
     const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
     const metrics: GenieTurnMetrics = {
@@ -308,7 +317,195 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       provider: 'fast_path',
       fallback_used: false,
       model: 'deterministic-greeting',
-      pricing_note: 'Deterministic greeting fast path (zero LLM tokens used).',
+      pricing_note:
+        'Deterministic greeting fast path (zero LLM tokens, zero MCP/profile/cart/order calls).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Instant 0-token / 0-MCP fast path for casual small talk ("thanks", "ok", "bye").
+  if (isCasualSmallTalk(userMessage)) {
+    await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'user', content: userMessage, metadata: userMeta },
+      nowFn(),
+    );
+    const lower = userMessage.trim().toLowerCase();
+    const replyText = /\b(bye|goodbye|see you)\b/.test(lower)
+      ? 'Take care! Come back anytime you’re hungry.'
+      : /\b(thanks|thank you|thx|shukriya|dhanyavad)\b/.test(lower)
+        ? 'You’re welcome! Let me know whenever you need anything else.'
+        : 'Got it! Just tell me what you’d like to do next.';
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: 0,
+      tool_call_count: 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-casual',
+      pricing_note: 'Deterministic casual reply fast path (zero LLM/MCP/DB lookup calls).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Instant 0-token / 0-MCP fast path for capability questions ("what can you do?").
+  if (isCapabilityQuestion(userMessage)) {
+    await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'user', content: userMessage, metadata: userMeta },
+      nowFn(),
+    );
+    const replyText =
+      'I can find dishes matching your diet, allergies, budget, and delivery time, manage your cart (including swaps and quantity edits), prepare checkout previews for your explicit confirmation, and track or cancel eligible orders.';
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: 0,
+      tool_call_count: 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-capability',
+      pricing_note: 'Deterministic capability reply fast path (zero LLM/MCP/profile/cart calls).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Instant 0-token conversation recall ("what did you just recommend?", "what was the second option?").
+  if (isConversationRecallQuery(userMessage)) {
+    const detail = await getOwnedConversation(adminClient, userId, conversation.id);
+    const lastRecs = extractLastRecommendations(detail.messages);
+    const lastUser = [...detail.messages].reverse().find((m) => m.role === 'user')?.content ?? null;
+    await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'user', content: userMessage, metadata: userMeta },
+      nowFn(),
+    );
+    const replyText = buildLocalRecallReply(lastRecs, lastUser, userMessage);
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: 0,
+      tool_call_count: 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-recall',
+      pricing_note:
+        'Deterministic conversation-recall fast path (zero LLM/MCP/profile/cart/order calls).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+    return;
+  }
+
+  // Deterministic clear-cart fast path (zero LLM tokens, authoritative shared service).
+  if (isClearCartIntent(userMessage)) {
+    emit({ type: 'progress', message: 'Clearing your cart…' });
+    const callId = randomUUID();
+    const t0 = performance.now();
+    emit({
+      type: 'tool_start',
+      callId,
+      toolName: 'clear_cart',
+      label: 'Clearing cart',
+      args: { confirm_clear: true },
+    });
+    const [, clearedCart] = await Promise.all([
+      appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        { role: 'user', content: userMessage, metadata: userMeta },
+        nowFn(),
+      ),
+      clearCart(adminClient, userId),
+    ]);
+    emit({ type: 'cart_updated', cart: clearedCart });
+    const toolDur = Math.round((performance.now() - t0) * 100) / 100;
+    emit({
+      type: 'tool_result',
+      callId,
+      toolName: 'clear_cart',
+      label: 'Clearing cart',
+      ok: true,
+      durationMs: toolDur,
+      summary: 'Cart cleared.',
+    });
+    const replyText =
+      'Done — I cleared your cart. Tell me whenever you want to find something new!';
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: toolDur,
+      tool_call_count: 1,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: 'deterministic-clear-cart',
+      pricing_note: 'Deterministic clear-cart fast path (zero LLM tokens used).',
     };
     const saved = await appendConversationMessage(
       adminClient,
@@ -1126,12 +1323,24 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
           : 'Checking your profile, cart, and recent orders…',
   });
 
+  // Lazy intent-based context hydration:
+  // - User-scoped profile cache (30s TTL, invalidated on PATCH /api/profile, never shared across users)
+  // - Cart fetched ONLY when not a pure discovery turn
+  // - Orders fetched ONLY for order/history/personalization turns
   const ctxStart = performance.now();
   const shouldLoadOrders = toolScope !== 'discovery' || needsPreferenceMemory;
+  const shouldLoadCart = toolScope !== 'discovery';
+  const cachedProfileEntry = profileCache.get(`profile:${userId}`, nowFn().getTime()) as
+    Awaited<ReturnType<typeof findProfileByUserId>> | undefined;
   const [detail, profile, activeCart, recentOrders] = await Promise.all([
     getOwnedConversation(adminClient, userId, conversation.id),
-    findProfileByUserId(adminClient, userId),
-    getCart(adminClient, userId, nowFn()),
+    cachedProfileEntry !== undefined
+      ? Promise.resolve(cachedProfileEntry)
+      : findProfileByUserId(adminClient, userId).then((row) => {
+          profileCache.set(`profile:${userId}`, row, nowFn().getTime());
+          return row;
+        }),
+    shouldLoadCart ? getCart(adminClient, userId, nowFn()) : Promise.resolve(null),
     shouldLoadOrders
       ? listOrders(adminClient, userId, nowFn(), lifecycleOpts)
       : Promise.resolve([]),
@@ -1160,23 +1369,28 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
   const lastRecommendations = extractLastRecommendations(detail.messages);
   const latestConfId = extractLatestConfirmationId(detail.messages);
   const activeConstraints = extractActiveConstraints(detail.messages, userMessage);
-  const pendingApproval = await loadActivePendingApproval(
-    adminClient,
-    userId,
-    conversation.id,
-    latestConfId,
-    env.HIGH_VALUE_ORDER_THRESHOLD,
-    nowFn(),
-  );
+  const pendingApproval =
+    shouldLoadCart && latestConfId
+      ? await loadActivePendingApproval(
+          adminClient,
+          userId,
+          conversation.id,
+          latestConfId,
+          env.HIGH_VALUE_ORDER_THRESHOLD,
+          nowFn(),
+        )
+      : null;
   await persistUserPromise;
   const contextDurationMs = Math.round((performance.now() - ctxStart) * 100) / 100;
 
   const mealContext = resolveMealContext(nowFn());
 
   const activeCartSummary =
-    activeCart.items.length === 0
-      ? 'empty'
-      : `${activeCart.restaurant?.name ?? 'Unknown'} (${activeCart.items.map((i) => `${i.name} [${i.dish_id}] x${i.quantity}`).join(', ')}), total=₹${activeCart.total_inr}`;
+    activeCart === null
+      ? 'not loaded (call view_cart if needed)'
+      : activeCart.items.length === 0
+        ? 'empty'
+        : `${activeCart.restaurant?.name ?? 'Multiple restaurants'} (${activeCart.items.map((i) => `${i.name} [${i.dish_id}] x${i.quantity}`).join(', ')}), total=₹${activeCart.total_inr}`;
 
   const pendingApprovalSummary = pendingApproval
     ? `confirmation_id=${pendingApproval.confirmation_id}, state=${pendingApproval.state}, total=₹${pendingApproval.total_inr}`

@@ -42,44 +42,82 @@ export function resolveMealContext(now: Date = new Date()): MealContext {
 }
 
 /**
- * Deterministic dish-name category classifier (no nutrition/ingredient invention).
+ * Deterministic dish-name category classifier covering all 47 unique base dishes
+ * in the Twiggy catalogue (no nutrition/ingredient invention).
  * Returns "unknown" when no pattern matches cleanly.
  */
 export function classifyDishMealCategory(dishName: string): DishMealCategory {
   const name = dishName.toLowerCase();
 
   if (
-    /(ice cream|gulab jamun|kheer|halwa|brownie|cake|pastry|payasam|rasmalai|laddu|dessert|sweet|jalebi|kulfi)/.test(
+    /(ice cream|gulab jamun|kheer|halwa|brownie|cake|pastry|payasam|rasmalai|laddu|dessert|sweet|jalebi|kulfi|fruit custard|custard|peanut chikki|chikki|mithai)/.test(
       name,
     )
   ) {
     return 'dessert';
   }
-  if (/(tea|chai|coffee|lassi|juice|shake|mojito|soda|buttermilk|drink)/.test(name)) {
+  if (/(tea|chai|coffee|lassi|juice|shake|mojito|soda|buttermilk|drink|beverage)/.test(name)) {
     return 'beverage';
   }
   if (
-    /(dosa|idli|upma|poha|uttapam|pongal|paratha|omelette|scramble|toast|pancake|vada pav|appam|puttu)/.test(
+    /(dosa|idli|upma|poha|uttapam|pongal|paratha|omelette|scramble|toast|pancake|vada pav|medu vada|appam|puttu)/.test(
       name,
     )
   ) {
     return 'breakfast';
   }
   if (
-    /(samosa|chaat|pakora|bhel|pani puri|sev puri|momos|fries|roll|sandwich|burger|cutlet|tikki|manchurian|puff|bhaji|medu vada|spring roll)/.test(
+    /(samosa|chaat|pakora|bhel|pani puri|sev puri|dabeli|momos|fries|roll|sandwich|burger|cutlet|tikki|manchurian|puff|bhaji|spring roll|chilli paneer)/.test(
       name,
     )
   ) {
     return 'snack';
   }
   if (
-    /(thali|biryani|pulao|rice|curry|masala|dal|korma|paneer|butter|tikka|kadai|roti|naan|bowl|noodles|fried rice|meal|combo|platter|khichdi|rajma|chole|sambar)/.test(
+    /(thali|biryani|pulao|rice|curry|masala|dal|korma|paneer|butter|tikka|kadai|roti|naan|bowl|noodles|fried rice|meal|combo|platter|khichdi|rajma|chole|sambar|salad|rogan josh|fish fry|chettinad chicken|kung pao chicken)/.test(
       name,
     )
   ) {
     return 'main';
   }
   return 'unknown';
+}
+
+/**
+ * Detects when a user's query or text explicitly asks for a single food category
+ * (e.g. "desserts", "drinks", "breakfast", "snacks"). Returns null when mixed/unspecified.
+ */
+export function inferRequestedDishCategory(
+  text?: string,
+): Exclude<DishMealCategory, 'unknown'> | null {
+  if (!text) return null;
+  const lower = text.trim().toLowerCase();
+  if (!lower) return null;
+  const hits: Array<Exclude<DishMealCategory, 'unknown'>> = [];
+  if (
+    /\b(dessert|desserts|sweet|sweets|mithai|ice cream|gulab jamun|rasmalai|brownie|custard|chikki|cake|kulfi|halwa|kheer|jalebi)\b/.test(
+      lower,
+    )
+  ) {
+    hits.push('dessert');
+  }
+  if (
+    /\b(drink|drinks|beverage|beverages|cold drink|chai|tea|coffee|lassi|juice|shake|mojito|soda|buttermilk)\b/.test(
+      lower,
+    )
+  ) {
+    hits.push('beverage');
+  }
+  if (/\b(breakfast|dosa|idli|upma|poha|paratha|uttapam|medu vada|vada pav)\b/.test(lower)) {
+    hits.push('breakfast');
+  }
+  if (/\b(snack|snacks|chaat|samosa|momos|fries|pani puri|bhel|dabeli|pav bhaji)\b/.test(lower)) {
+    hits.push('snack');
+  }
+  if (/\b(main course|mains|thali|biryani|curry|dinner meal|lunch meal)\b/.test(lower)) {
+    hits.push('main');
+  }
+  return hits.length === 1 ? hits[0]! : null;
 }
 
 export function isDishCategorySuitedForMeal(

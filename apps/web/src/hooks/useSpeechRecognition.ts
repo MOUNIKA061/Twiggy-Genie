@@ -45,6 +45,8 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const activeRef = useRef(false);
   const pendingFinalRef = useRef<string>('');
+  const latestInterimRef = useRef<string>('');
+  const flushRef = useRef<() => void>(() => {});
   const lastConfidenceRef = useRef<number | undefined>(undefined);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transientRetriesRef = useRef(0);
@@ -65,17 +67,33 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
     clearSilenceTimer();
     const text = pendingFinalRef.current.trim();
     if (!text) return;
+    // Never prematurely commit a half-utterance while the user is still actively speaking.
+    if (latestInterimRef.current.trim().length > 0) {
+      const retryMs = Math.max(400, optionsRef.current.silenceMs ?? 950);
+      silenceTimerRef.current = setTimeout(() => {
+        if (activeRef.current) {
+          flushRef.current();
+        }
+      }, retryMs);
+      return;
+    }
     const confidence = lastConfidenceRef.current;
     pendingFinalRef.current = '';
+    latestInterimRef.current = '';
     lastConfidenceRef.current = undefined;
     setInterimTranscript('');
     optionsRef.current.onFinalTranscript({ transcript: text, confidence });
   }, [clearSilenceTimer]);
 
+  useEffect(() => {
+    flushRef.current = flushPendingFinal;
+  }, [flushPendingFinal]);
+
   const stop = useCallback(() => {
     activeRef.current = false;
     clearSilenceTimer();
     pendingFinalRef.current = '';
+    latestInterimRef.current = '';
     lastConfidenceRef.current = undefined;
     const rec = recRef.current;
     recRef.current = null;
@@ -134,7 +152,11 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
         if (!res || !alt) continue;
         if (res.isFinal) {
           sawFinal = true;
-          pendingFinalRef.current = `${pendingFinalRef.current} ${alt.transcript}`.trim();
+          const seg = alt.transcript.trim();
+          // Merge consecutive final chunks belonging to one utterance while suppressing duplicates.
+          if (seg && !pendingFinalRef.current.toLowerCase().endsWith(seg.toLowerCase())) {
+            pendingFinalRef.current = `${pendingFinalRef.current} ${seg}`.trim();
+          }
           if (typeof alt.confidence === 'number' && alt.confidence > 0) {
             lastConfidenceRef.current = alt.confidence;
           }
@@ -143,13 +165,17 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
         }
       }
 
+      latestInterimRef.current = interim;
       setInterimTranscript(interim);
       optionsRef.current.onInterimTranscript?.(interim);
 
-      if (sawFinal) {
+      if (interim.length > 0 && pendingFinalRef.current.trim().length > 0) {
+        // User resumed speaking after a pause — reset silence timer instead of flushing early.
         clearSilenceTimer();
-        // Wait briefly for natural mid-sentence pauses before committing finalized utterance.
-        const waitMs = optionsRef.current.silenceMs ?? 700;
+      } else if (sawFinal) {
+        clearSilenceTimer();
+        // Measured pause window (950ms default) to merge multi-segment utterances without sluggish delay.
+        const waitMs = optionsRef.current.silenceMs ?? 950;
         silenceTimerRef.current = setTimeout(() => {
           if (activeRef.current) {
             flushPendingFinal();
@@ -160,8 +186,13 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions) {
 
     rec.onspeechend = () => {
       if (!activeRef.current) return;
-      if (pendingFinalRef.current.trim()) {
-        flushPendingFinal();
+      // Only schedule a short flush if no silence timer is already coalescing segments.
+      if (pendingFinalRef.current.trim() && !silenceTimerRef.current) {
+        silenceTimerRef.current = setTimeout(() => {
+          if (activeRef.current) {
+            flushPendingFinal();
+          }
+        }, 450);
       }
     };
 
