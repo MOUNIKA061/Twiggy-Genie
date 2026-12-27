@@ -1,7 +1,9 @@
 import type { GenieRecommendationItem } from '@twiggy/shared';
 import { Clock, Plus, Star } from 'lucide-react';
+import { dishImage } from '../../lib/catalogVisuals.js';
 import { Badge } from '../ui/Badge.js';
 import { Button } from '../ui/Button.js';
+import { FoodImage } from '../ui/FoodImage.js';
 
 interface DishCardProps {
   item: GenieRecommendationItem;
@@ -20,25 +22,32 @@ export function DishCard({ item, onSelect, disabled }: DishCardProps) {
       }`}
     >
       <div className="space-y-1">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-stone-900">
-              {item.is_best_pick ? (
-                <span className="mr-1.5 inline-flex items-center rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                  Best pick
-                </span>
-              ) : (
-                <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-50 text-[11px] font-bold text-brand-700">
-                  {item.rank}
-                </span>
-              )}
-              {item.dish_name}
-            </p>
-            <p className="truncate text-xs text-stone-500">{item.restaurant_name}</p>
+        <div className="flex items-start gap-3">
+          <FoodImage
+            src={dishImage({ name: item.dish_name, veg_type: item.veg_type }, item.cuisine)}
+            alt={`Illustrative image of ${item.dish_name}`}
+            className="h-14 w-14 shrink-0 rounded-lg bg-stone-100 object-cover"
+          />
+          <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-stone-900">
+                {item.is_best_pick ? (
+                  <span className="mr-1.5 inline-flex items-center rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                    Best pick
+                  </span>
+                ) : (
+                  <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-50 text-[11px] font-bold text-brand-700">
+                    {item.rank}
+                  </span>
+                )}
+                {item.dish_name}
+              </p>
+              <p className="truncate text-xs text-stone-500">{item.restaurant_name}</p>
+            </div>
+            <span className="shrink-0 text-sm font-semibold tabular-nums text-stone-900">
+              ₹{item.price_inr}
+            </span>
           </div>
-          <span className="shrink-0 text-sm font-semibold tabular-nums text-stone-900">
-            ₹{item.price_inr}
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

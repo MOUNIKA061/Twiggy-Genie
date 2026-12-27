@@ -71,6 +71,11 @@ describe('MCP Streamable HTTP protocol integration (official @modelcontextprotoc
     const listed = await client.listTools();
     const names = listed.tools.map((t) => t.name).sort();
     expect(names).toEqual([...MCP_TOOL_NAMES].sort());
+    for (const entry of listed.tools) {
+      expect(entry.inputSchema.type).toBe('object');
+      expect(entry.outputSchema?.type).toBe('object');
+      expect(Object.keys(entry.outputSchema?.properties ?? {}).length).toBeGreaterThan(0);
+    }
 
     const byName = new Map(listed.tools.map((t) => [t.name, t]));
     expect(byName.get('search_restaurants')?.annotations?.readOnlyHint).toBe(true);

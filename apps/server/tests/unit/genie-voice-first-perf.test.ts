@@ -13,6 +13,7 @@ import {
 } from '../../src/genie/intentRouter.js';
 import {
   classifyDishMealCategory,
+  inferExplicitCuisine,
   inferRequestedDishCategory,
 } from '../../src/genie/mealContext.js';
 import {
@@ -179,6 +180,13 @@ describe('Structured conversation memory & pivot reset', () => {
 });
 
 describe('Exact dish category relevance (all 47 dataset base dishes)', () => {
+  it('recognizes a specific cuisine request without confusing exclusions or dish names', () => {
+    expect(inferExplicitCuisine('Chinese food, I am allergic to soy')).toBe('Chinese');
+    expect(inferExplicitCuisine('Not Chinese, please')).toBeNull();
+    expect(inferExplicitCuisine('Chicken biryani for two')).toBeNull();
+    expect(inferExplicitCuisine('Chinese or South Indian food')).toBeNull();
+  });
+
   it('classifies Fruit Custard, Peanut Chikki, Rasmalai, Gulab Jamun, Chocolate Brownie as desserts', () => {
     expect(classifyDishMealCategory('Fruit Custard')).toBe('dessert');
     expect(classifyDishMealCategory('Peanut Chikki (Large)')).toBe('dessert');

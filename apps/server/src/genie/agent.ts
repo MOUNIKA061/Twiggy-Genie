@@ -14,7 +14,11 @@ import type { Logger } from 'pino';
 import type { EnvConfig } from '../config/env.js';
 import { assertDishSafe } from '../guardrails/dietAllergen.js';
 import { evaluateRestaurantAvailability } from '../guardrails/openingHours.js';
-import { findDishById, findRestaurantById } from '../repositories/catalog.repository.js';
+import {
+  findDishById,
+  findRestaurantById,
+  listAllRestaurants,
+} from '../repositories/catalog.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import {
   addCartItem,
@@ -37,6 +41,7 @@ import {
   isCasualSmallTalk,
   isClearCartIntent,
   isConversationRecallQuery,
+  parseNamedOrderRestaurant,
 } from './intentRouter.js';
 import { loadActivePendingApproval } from './approvalController.js';
 import {
@@ -50,7 +55,7 @@ import {
   parseSpokenNumber,
 } from './conversationState.js';
 import { classifyAiProviderError, extractRetryAfterMs } from './errors.js';
-import { resolveMealContext } from './mealContext.js';
+import { inferExplicitCuisine, resolveMealContext } from './mealContext.js';
 import { createGenieMcpSession, type GenieMcpSession } from './mcpClient.js';
 import { estimateModelCostUsd } from './model.js';
 import {
@@ -65,6 +70,21 @@ import {
   formatPreferenceMemorySummary,
   isPreferenceMemoryQuery,
 } from './preferenceMemory.js';
+import {
+  classifyConflictReply,
+  detectSoftPreferenceConflict,
+  extractAcknowledgedConflictTopics,
+  extractPendingPreferenceConflict,
+} from './preferenceConflicts.js';
+import {
+  classifyProfileConfirmReply,
+  extractPendingProfileUpdate,
+  formatProfilePreferencesSummary,
+  isHardConstraintEditAttempt,
+  isShowPreferencesQuery,
+  parsePermanentProfileUpdateIntent,
+} from './profileIntent.js';
+import { updateOwnProfile } from '../services/profile.service.js';
 import {
   parseDescriptiveTarget,
   parseDishSubstitutionIntent,
@@ -224,9 +244,11 @@ export function classifyToolScope(message: string): GenieToolScope {
       m,
     ) || isOrderingFoodPhrase;
   const looksLikeSearch =
+    inferExplicitCuisine(message) !== null ||
     /\b(show|find|suggest|recommend|search|cheaper|fastest|best|highest|rated|spicy|mild|veg|vegetarian|jain|lunch|dinner|breakfast|snack|dessert|sweet|mithai|drink|beverage|eat|hungry|tired|comforting|light|celebrate|surprise|under|below|i want|feel like|craving|chahiye|karo|dikhao|please)\b/.test(
       m,
-    ) || /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
+    ) ||
+    /^get me (?:a |an |some )?(?!d\d{4,})[a-z\s]+$/.test(m);
 
   // Preference-memory + recommendation queries need both order history and discover_dishes.
   if (isPrefDiscovery) {
@@ -373,8 +395,11 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     return;
   }
 
-  // Instant 0-token / 0-MCP fast path for capability questions ("what can you do?").
-  if (isCapabilityQuestion(userMessage)) {
+  const isUnspecifiedCraving = /^(?:something nice|(?:i )?don['’]t know what to eat)[.!?]*$/i.test(
+    userMessage.trim(),
+  );
+  // A broad craving needs one useful question before catalogue access.
+  if (isUnspecifiedCraving || isCapabilityQuestion(userMessage)) {
     await appendConversationMessage(
       adminClient,
       userId,
@@ -382,8 +407,9 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       { role: 'user', content: userMessage, metadata: userMeta },
       nowFn(),
     );
-    const replyText =
-      'I can find dishes matching your diet, allergies, budget, and delivery time, manage your cart (including swaps and quantity edits), prepare checkout previews for your explicit confirmation, and track or cancel eligible orders.';
+    const replyText = isUnspecifiedCraving
+      ? 'Are you in the mood for a full meal, a snack, or something sweet?'
+      : 'I can find dishes matching your diet, allergies, budget, and delivery time, manage your cart (including swaps and quantity edits), prepare checkout previews for your explicit confirmation, and track or cancel eligible orders.';
     emit({ type: 'text_delta', delta: replyText });
     const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
     const metrics: GenieTurnMetrics = {
@@ -398,8 +424,8 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       estimated_cost_usd: 0,
       provider: 'fast_path',
       fallback_used: false,
-      model: 'deterministic-capability',
-      pricing_note: 'Deterministic capability reply fast path (zero LLM/MCP/profile/cart calls).',
+      model: isUnspecifiedCraving ? 'deterministic-clarification' : 'deterministic-capability',
+      pricing_note: 'Deterministic reply fast path (zero LLM/MCP/profile/cart calls).',
     };
     const saved = await appendConversationMessage(
       adminClient,
@@ -1362,9 +1388,155 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     nowFn(),
   );
 
+  // Small helper for local turns which need no provider or commerce tools.
+  const emitLocalGovernanceReply = async (
+    replyText: string,
+    modelTag: string,
+    extraMeta: Record<string, unknown> = {},
+  ): Promise<void> => {
+    await persistUserPromise;
+    emit({ type: 'text_delta', delta: replyText });
+    const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+    const metrics: GenieTurnMetrics = {
+      ttft_ms: totalMs,
+      total_ms: totalMs,
+      model_duration_ms: 0,
+      tool_duration_ms: 0,
+      tool_call_count: 0,
+      step_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      estimated_cost_usd: 0,
+      provider: 'fast_path',
+      fallback_used: false,
+      model: modelTag,
+      pricing_note: 'Deterministic response (zero LLM tokens used).',
+    };
+    const saved = await appendConversationMessage(
+      adminClient,
+      userId,
+      conversation.id,
+      { role: 'assistant', content: replyText, metadata: { ...extraMeta, metrics } },
+      nowFn(),
+    );
+    emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+  };
+
+  // 1) Resolve pending explicit permanent profile update confirmation.
+  const pendingProfileUpdate = extractPendingProfileUpdate(detail.messages);
+  if (pendingProfileUpdate) {
+    const decision = classifyProfileConfirmReply(userMessage);
+    if (decision === 'confirm') {
+      await updateOwnProfile(adminClient, userId, pendingProfileUpdate.patch, adminClient);
+      await emitLocalGovernanceReply(
+        `Done — I updated your profile to ${pendingProfileUpdate.summary}. Any outdated order previews have been cleared so your next preview uses the new settings.`,
+        'deterministic-profile-update-confirmed',
+        { profile_updated: true },
+      );
+      return;
+    }
+    if (decision === 'cancel') {
+      await emitLocalGovernanceReply(
+        'No problem — I left your saved profile unchanged.',
+        'deterministic-profile-update-cancelled',
+      );
+      return;
+    }
+  }
+
+  // 2) Refuse conversational changes to hard safety constraints (diet, allergens).
+  if (isHardConstraintEditAttempt(userMessage)) {
+    await emitLocalGovernanceReply(
+      'For your safety, your diet and allergen restrictions can only be changed on your authenticated **Profile** page with explicit review, never through chat.',
+      'deterministic-hard-constraint-guard',
+    );
+    return;
+  }
+
+  // 3) Read-only food preferences summary.
+  if (isShowPreferencesQuery(userMessage)) {
+    const loadedProfile = profile ?? (await findProfileByUserId(adminClient, userId));
+    await emitLocalGovernanceReply(
+      formatProfilePreferencesSummary(loadedProfile),
+      'deterministic-profile-summary',
+    );
+    return;
+  }
+
+  // 4) Explicit permanent soft-preference or default-budget edit requires confirmation first.
+  const proposedProfileUpdate = parsePermanentProfileUpdateIntent(userMessage);
+  if (proposedProfileUpdate) {
+    await emitLocalGovernanceReply(
+      `Would you like me to permanently ${proposedProfileUpdate.summary}? Reply **yes** to save it, or **no** to keep your current profile.`,
+      'deterministic-profile-update-confirm',
+      { pending_profile_update: proposedProfileUpdate },
+    );
+    return;
+  }
+
+  // 5) Soft-preference conflict handling (conversation-scoped exceptions only; never modifies profile or authorizes checkout).
+  let effectiveUserMessage = userMessage;
+  let extraAssistantMetadata: Record<string, unknown> = {};
+  const acknowledgedTopics = extractAcknowledgedConflictTopics(detail.messages);
+  const pendingConflict = extractPendingPreferenceConflict(detail.messages);
+  if (pendingConflict) {
+    const conflictDecision = classifyConflictReply(userMessage);
+    if (conflictDecision === 'accept') {
+      acknowledgedTopics.add(pendingConflict.topic);
+      extraAssistantMetadata = {
+        acknowledged_preference_exceptions: [...acknowledgedTopics],
+      };
+      effectiveUserMessage = pendingConflict.originalRequest;
+    } else if (conflictDecision === 'decline') {
+      effectiveUserMessage =
+        pendingConflict.topic === 'avoid_desserts'
+          ? 'Show me lighter sweet dessert alternatives like fruit custard within my dietary and allergy safety rules.'
+          : 'Show me suitable options from other cuisines within my dietary and allergy safety rules.';
+    }
+  } else {
+    const conflict = detectSoftPreferenceConflict(profile, userMessage, acknowledgedTopics);
+    if (conflict) {
+      await emitLocalGovernanceReply(conflict.prompt, 'deterministic-preference-conflict', {
+        pending_preference_conflict: {
+          topic: conflict.topic,
+          original_request: userMessage,
+        },
+      });
+      return;
+    }
+  }
+
+  const restaurantRequest = parseNamedOrderRestaurant(effectiveUserMessage);
+  let requestedRestaurant: { id: string; name: string } | undefined;
+  if (restaurantRequest) {
+    const target = restaurantRequest.toLowerCase().replace(/\s+/g, ' ');
+    const matches = (await listAllRestaurants(adminClient)).filter(
+      (restaurant) =>
+        (!profile?.city || profile.city === restaurant.city) &&
+        (restaurant.id.toLowerCase() === target ||
+          restaurant.name.trim().toLowerCase().replace(/\s+/g, ' ') === target),
+    );
+    if (matches.length !== 1) {
+      await emitLocalGovernanceReply(
+        'I couldn’t match that restaurant in your delivery city. Which restaurant did you mean?',
+        'deterministic-restaurant-clarification',
+      );
+      return;
+    }
+    const match = matches[0]!;
+    if (!evaluateRestaurantAvailability(match, nowFn()).currentlyOpen) {
+      await emitLocalGovernanceReply(
+        'That restaurant is closed right now. Would you like me to look for another restaurant?',
+        'deterministic-restaurant-unavailable',
+      );
+      return;
+    }
+    requestedRestaurant = { id: match.id, name: match.name };
+  }
+
   const lastRecommendations = extractLastRecommendations(detail.messages);
   const latestConfId = extractLatestConfirmationId(detail.messages);
-  const activeConstraints = extractActiveConstraints(detail.messages, userMessage);
+  const activeConstraints = extractActiveConstraints(detail.messages, effectiveUserMessage);
   const pendingApproval =
     shouldLoadCart && latestConfId
       ? await loadActivePendingApproval(
@@ -1412,7 +1584,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
   const modelMessages = [
     ...buildBoundedModelHistory(detail.messages),
-    { role: 'user' as const, content: userMessage },
+    { role: 'user' as const, content: effectiveUserMessage },
   ];
 
   const toolState: ToolAdapterResultState = {
@@ -1458,6 +1630,8 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       profile,
       toolScope,
       activeConstraints,
+      requestedCuisine: inferExplicitCuisine(effectiveUserMessage),
+      ...(requestedRestaurant ? { requestedRestaurant } : {}),
       lifecycleOptions: lifecycleOpts,
     });
 
@@ -1632,6 +1806,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
         role: 'assistant',
         content: assistantText,
         metadata: {
+          ...extraAssistantMetadata,
           tool_trace: toolState.toolTrace,
           ...(toolState.recommendations.length > 0
             ? { recommendations: toolState.recommendations }

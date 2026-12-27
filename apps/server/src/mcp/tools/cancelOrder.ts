@@ -31,6 +31,7 @@ export const cancelOrderTool = {
         logger: ctx.logger,
         ...(ctx.requestId ? { requestId: ctx.requestId } : {}),
       },
+      ctx.lifecycleOptions,
     );
 
     return {

@@ -88,6 +88,6 @@ Open **Authentication → Rate Limits** and confirm sensible limits (do not disa
 
 - **`535 Authentication failed`:** You likely pasted the Brevo **REST API key** instead of the **SMTP Key**, or used the wrong SMTP login.
 - **Sender rejected:** Verify the sender email in Brevo **Senders** first; it must match Supabase's **Sender email** exactly.
-- **Confirmation link opens invalid/expired:** Confirm `http://localhost:5173/login` and `http://localhost:5173/reset-password` are in Supabase **Redirect URLs**, and disable click tracking in Brevo.
+- **Confirmation link opens invalid or expired:** Confirm the exact local and production `/auth/callback` and `/reset-password` URLs are in Supabase **Redirect URLs**. Verify the template and check Brevo click tracking settings.
 - **Email lands in spam:** Authenticate a custom sending domain with DKIM/DMARC records in Brevo.
 - **`Too many email requests` in UI:** Supabase or the 60s frontend cooldown blocked rapid resends; wait 60 seconds and retry.

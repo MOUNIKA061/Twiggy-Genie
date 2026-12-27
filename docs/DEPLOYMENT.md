@@ -97,5 +97,5 @@ Set only public build-time values in Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE
 ## Rollback Plan
 
 - **Runtime rollback (instant, zero data loss):** Set `MULTI_RESTAURANT_CART=false` on Render and restart — existing single-restaurant checkout (`place_order_atomic`) and all historical orders remain intact.
-- **App rollback:** Roll back Render (`https://twiggy-genie-8o5o.onrender.com`) and Vercel (`https://twiggy-genie-omega-puce.vercel.app`) to the previous green deployment on `main` (`8dae28d`).
+- **App rollback:** Before release, record the live Render and Vercel deployment IDs and SHAs. Restore that tested pair if the release fails. Verify auth, CORS, MCP and checkout against the restored pair. Keep applied database migrations and customer data intact.
 - **Schema safety:** Migration 6 is forward-only and non-destructive (no tables dropped, no existing orders deleted); never run `supabase db reset` on Supabase Cloud.

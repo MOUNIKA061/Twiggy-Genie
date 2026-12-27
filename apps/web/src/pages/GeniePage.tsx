@@ -38,6 +38,8 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
   const voice = useVoiceSession({
     conversationId: genie.activeConversationId,
     pendingApproval: genie.pendingApproval,
+    defaultLanguage: profile?.preferences?.language,
+    voiceOutputEnabled: profile?.preferences?.voice_output,
     sendMessage: genie.sendMessage,
     submitApproval: genie.submitApproval,
     stopGeneration: genie.stopGeneration,

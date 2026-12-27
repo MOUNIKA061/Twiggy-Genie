@@ -17,6 +17,7 @@ import { Alert, Input } from '../components/ui/Field.js';
 import { CUISINES } from '@twiggy/shared';
 import { useAuth } from '../context/AuthContext.js';
 import { cuisineImage } from '../lib/catalogVisuals.js';
+import { FoodImage } from '../components/ui/FoodImage.js';
 import { fetchRestaurants } from '../lib/commerceApi.js';
 import { CATALOG_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 
@@ -65,7 +66,7 @@ export function HomePage() {
           alt="A colourful spread of prepared food"
           className="absolute inset-0 h-full w-full object-cover opacity-55"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-stone-950 via-stone-950/85 to-stone-950/35" />
+        <div className="absolute inset-0 bg-linear-to-r from-stone-950 via-stone-950/85 to-stone-950/35" />
         <div className="relative max-w-2xl">
           <p className="text-sm font-semibold text-brand-200">{greeting}</p>
           <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
@@ -176,13 +177,12 @@ export function HomePage() {
               to={`/restaurants?cuisine=${encodeURIComponent(cuisine)}`}
               className="group relative h-32 w-32 shrink-0 overflow-hidden rounded-2xl sm:h-36 sm:w-auto"
             >
-              <img
+              <FoodImage
                 src={cuisineImage(cuisine)}
-                alt={`Representative ${cuisine} food`}
+                alt={`Illustrative ${cuisine} food`}
                 className="h-full w-full object-cover transition duration-500 group-hover:scale-110"
-                loading="lazy"
               />
-              <span className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/5 to-transparent" />
+              <span className="absolute inset-0 bg-linear-to-t from-stone-950/80 via-stone-950/5 to-transparent" />
               <span className="absolute inset-x-3 bottom-3 text-sm font-semibold text-white">
                 {cuisine}
               </span>

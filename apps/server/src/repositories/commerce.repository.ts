@@ -72,7 +72,7 @@ const CART_ITEM_COLUMNS = 'id, cart_id, restaurant_id, dish_id, quantity, create
 const CONFIRMATION_COLUMNS =
   'id, user_id, cart_id, cart_version, approved_total_paise, checkout_snapshot, snapshot_hash, requires_high_value_approval, high_value_approved, created_at, expires_at, used_at, revoked_at';
 const ORDER_COLUMNS =
-  'id, user_id, restaurant_id, confirmation_id, status, subtotal_paise, delivery_fee_paise, discount_paise, total_paise, delivery_address_snapshot, estimated_delivery_minutes, cancellation_reason, cancelled_at, created_at, updated_at';
+  'id, user_id, restaurant_id, confirmation_id, checkout_group_id, status, subtotal_paise, delivery_fee_paise, discount_paise, total_paise, delivery_address_snapshot, estimated_delivery_minutes, cancellation_reason, cancelled_at, created_at, updated_at';
 const ORDER_ITEM_COLUMNS =
   'id, order_id, dish_id, dish_name_snapshot, unit_price_paise, quantity, created_at';
 

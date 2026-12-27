@@ -416,5 +416,19 @@ describe('Phase 8.1 multi-restaurant cart, grouped checkout, atomic rollback & i
     expect(placed.status).toBe(201);
     expect(placed.body.data.status).toBe('PLACED');
     expect(placed.body.data.checkout_group_id).toBeTruthy();
+    const history = await request(app).get('/api/orders').set('Authorization', 'Bearer jwt-a');
+    expect(history.body.data.orders).toEqual([
+      expect.objectContaining({
+        id: placed.body.data.id,
+        checkout_group_id: placed.body.data.checkout_group_id,
+      }),
+    ]);
+
+    const replay = await request(app)
+      .post('/api/orders')
+      .set('Authorization', 'Bearer jwt-a')
+      .send({ confirmation_id: prev.body.data.confirmation_id });
+    expect(replay.status).toBe(409);
+    expect(replay.body.error.code).toBe('CONFIRMATION_USED');
   });
 });

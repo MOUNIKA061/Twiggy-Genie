@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ProfileDbRow, RestaurantDto } from '@twiggy/shared';
 import type { Logger } from 'pino';
 import type { OrderServiceConfig } from '../services/order.service.js';
+import type { OrderLifecycleOptions } from '../simulator/orderLifecycle.js';
 import type { AuthenticatedUser } from '../types/auth.js';
 
 /**
@@ -15,6 +16,7 @@ export interface McpRequestContext {
   logger: Logger;
   requestId?: string;
   orderConfig: OrderServiceConfig;
+  lifecycleOptions?: OrderLifecycleOptions;
   multiRestaurantEnabled?: boolean;
   now: () => Date;
 }

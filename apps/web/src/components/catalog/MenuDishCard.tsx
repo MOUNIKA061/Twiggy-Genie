@@ -2,6 +2,7 @@ import type { DishDto, RestaurantDto } from '@twiggy/shared';
 import { Flame, Minus, Plus, Star } from 'lucide-react';
 import { dishImage, formatDiet } from '../../lib/catalogVisuals.js';
 import { Button } from '../ui/Button.js';
+import { FoodImage } from '../ui/FoodImage.js';
 
 interface MenuDishCardProps {
   dish: DishDto;
@@ -66,11 +67,10 @@ export function MenuDishCard({
         </p>
       </div>
       <div className="flex w-28 shrink-0 flex-col items-end justify-between sm:w-32">
-        <img
+        <FoodImage
           src={dishImage(dish, restaurant.cuisine)}
-          alt=""
-          className="h-20 w-24 rounded-xl object-cover sm:w-28"
-          loading="lazy"
+          alt={`Illustrative image of ${dish.name}`}
+          className="aspect-[6/5] h-20 w-24 rounded-xl bg-stone-100 object-cover sm:w-28"
         />
         {quantity > 0 ? (
           <div className="mt-3 flex h-9 items-center overflow-hidden rounded-lg border border-brand-300 bg-brand-50 text-brand-800">

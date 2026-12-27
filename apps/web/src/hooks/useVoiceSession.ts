@@ -2,9 +2,11 @@ import type { ApprovalAction, GenieApprovalPreview, OrderDto } from '@twiggy/sha
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildConciseSpokenDiscoverySummary,
+  buildSpokenApprovalPreview,
   buildSpokenOrderSummary,
   classifyVoiceApprovalUtterance,
   formatTextForSpeech,
+  isUncertainApprovalHedge,
   type VoiceLanguageOption,
   type VoiceSessionState,
 } from '../lib/voiceFormat.js';
@@ -16,6 +18,8 @@ import { voiceDiagnostic } from '../lib/voiceDiagnostics.js';
 export interface UseVoiceSessionOptions {
   conversationId?: string | undefined;
   pendingApproval: GenieApprovalPreview | null;
+  defaultLanguage?: VoiceLanguageOption | undefined;
+  voiceOutputEnabled?: boolean | undefined;
   sendMessage: (text: string, opts?: { turnId?: string }) => Promise<GenieSendResult | null>;
   submitApproval: (
     confirmationId: string,
@@ -44,7 +48,7 @@ export interface VoiceSessionStartOptions {
 export function useVoiceSession(options: UseVoiceSessionOptions) {
   const [state, setState] = useState<VoiceSessionState>('idle');
   const [isOpen, setIsOpen] = useState(false);
-  const [language, setLanguage] = useState<VoiceLanguageOption>('en-IN');
+  const [language, setLanguage] = useState<VoiceLanguageOption>(options.defaultLanguage ?? 'en-IN');
   const [lastUserTranscript, setLastUserTranscript] = useState('');
   const [lastSpokenReply, setLastSpokenReply] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -104,6 +108,15 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
         if (sessionEpochRef.current !== turnEpoch || !userActiveRef.current) return;
         const formatted = formatTextForSpeech(spoken);
         setLastSpokenReply(formatted);
+        if (optionsRef.current.voiceOutputEnabled === false) {
+          processingTurnRef.current = false;
+          if (!mutedRef.current) {
+            startListeningRef.current();
+          } else {
+            setState('paused');
+          }
+          return;
+        }
         // Do not show Speaking until the browser's SpeechSynthesis.onstart fires.
         setState('thinking');
         synth.speak(
@@ -159,11 +172,15 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
           speakAndResume('Okay, I cancelled that order preview. Your cart is unchanged.');
           return;
         }
-        // Ambiguous utterance during pending approval MUST NOT silently confirm or discard.
-        speakAndResume(
-          `Just to be sure, should I place your order for ${pending.total_inr} rupees? Please say yes confirm my order, or use the Confirm button on screen.`,
-        );
-        return;
+        // Only pure hedging or low-confidence yes prompts for clarification.
+        // Edits and questions ("no, make it two", "add a naan", "how much is delivery?")
+        // fall through to the agent so the cart updates and revokes stale previews cleanly.
+        if (isUncertainApprovalHedge(clean, confidence)) {
+          speakAndResume(
+            `Just to be sure, should I place your order for ${pending.total_inr} rupees? Please say yes confirm my order, or tell me what you want to change.`,
+          );
+          return;
+        }
       }
 
       setState('thinking');
@@ -205,12 +222,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
       }
 
       if (result.pendingApproval) {
-        const p = result.pendingApproval;
-        speakAndResume(
-          p.requires_high_value_approval && !p.high_value_approved
-            ? `Your order preview from ${p.restaurant_name} totals ${p.total_inr} rupees and arrives in about ${p.estimated_delivery_minutes} minutes. Because this is above ${p.high_value_threshold_inr} rupees, please approve it on screen first.`
-            : `Your order preview from ${p.restaurant_name} totals ${p.total_inr} rupees and arrives in about ${p.estimated_delivery_minutes} minutes. Say yes confirm my order to place it, or decline.`,
-        );
+        speakAndResume(buildSpokenApprovalPreview(result.pendingApproval));
         return;
       }
 

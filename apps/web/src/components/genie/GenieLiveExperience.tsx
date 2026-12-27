@@ -172,7 +172,7 @@ export function GenieLiveExperience({
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-200/80">
                 Genie Live
               </p>
-              <h1 className="mt-1 truncate text-lg font-semibold tracking-tight text-white sm:text-xl">
+              <h1 className="mt-1 break-words text-lg font-semibold tracking-tight text-white sm:text-xl">
                 Good to have you here, {firstName}.
               </h1>
             </div>
@@ -197,6 +197,7 @@ export function GenieLiveExperience({
               <button
                 type="button"
                 onClick={onSwitchToChat}
+                aria-label="Switch to text chat"
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-xs font-semibold text-amber-50 transition hover:border-amber-300/60 hover:bg-white/10"
               >
                 <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />

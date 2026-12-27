@@ -9,7 +9,8 @@ import { Badge } from '../components/ui/Badge.js';
 import { Button } from '../components/ui/Button.js';
 import { Alert, Input } from '../components/ui/Field.js';
 import { useAuth } from '../context/AuthContext.js';
-import { cuisineImage } from '../lib/catalogVisuals.js';
+import { restaurantCoverImage } from '../lib/catalogVisuals.js';
+import { FoodImage } from '../components/ui/FoodImage.js';
 import { fetchRestaurantMenu } from '../lib/commerceApi.js';
 import { CATALOG_STALE_TIME_MS, queryKeys } from '../lib/queryKeys.js';
 import { useCart } from '../hooks/useCart.js';
@@ -67,12 +68,13 @@ export function RestaurantMenuPage() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-5">
           <section className="relative overflow-hidden rounded-3xl bg-stone-950 text-white">
-            <img
-              src={cuisineImage(restaurant.cuisine)}
-              alt={`Representative ${restaurant.cuisine} food`}
+            <FoodImage
+              src={restaurantCoverImage(restaurant)}
+              alt={`Illustrative ${restaurant.cuisine} food for ${restaurant.name}`}
+              loading="eager"
               className="absolute inset-0 h-full w-full object-cover opacity-55"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-stone-950 via-stone-950/70 to-transparent" />
+            <div className="absolute inset-0 bg-linear-to-r from-stone-950 via-stone-950/70 to-transparent" />
             <div className="relative px-6 py-8 sm:px-8 sm:py-10">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

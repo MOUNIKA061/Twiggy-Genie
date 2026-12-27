@@ -19,7 +19,13 @@ export const trackOrderTool = {
 
   async execute(input: McpTrackOrderInput): Promise<Record<string, unknown>> {
     const ctx = getMcpContext();
-    const order = await getOrder(ctx.adminClient, ctx.auth.userId, input.order_id, ctx.now());
+    const order = await getOrder(
+      ctx.adminClient,
+      ctx.auth.userId,
+      input.order_id,
+      ctx.now(),
+      ctx.lifecycleOptions,
+    );
 
     return {
       order_id: order.id,

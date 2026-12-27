@@ -367,7 +367,12 @@ export function issueStoredMcpToken(
 export function createInMemoryCommerceClient(
   store: InMemoryCommerceStore,
   getNow: () => Date = () => new Date(),
+  { hasProfilePreferences = true } = {},
 ): SupabaseClient {
+  const missingPreferences = {
+    code: '42703',
+    message: 'column profiles.preferences does not exist',
+  };
   const client = {
     from(table: string) {
       if (table === 'mcp_tokens') {
@@ -469,11 +474,14 @@ export function createInMemoryCommerceClient(
 
       if (table === 'profiles') {
         return {
-          select() {
+          select(columns = '') {
             return {
               eq(_c: string, userId: string) {
                 return {
                   async maybeSingle() {
+                    if (!hasProfilePreferences && columns.includes('preferences')) {
+                      return { data: null, error: missingPreferences };
+                    }
                     return { data: store.profiles.get(userId) ?? null, error: null };
                   },
                 };
@@ -501,6 +509,37 @@ export function createInMemoryCommerceClient(
               updated_at: now,
             });
             return { data: null, error: null };
+          },
+          update(patch: Partial<ProfileDbRow>) {
+            return {
+              eq(_c: string, userId: string) {
+                return {
+                  select(columns = '') {
+                    return {
+                      async single() {
+                        if (
+                          !hasProfilePreferences &&
+                          (columns.includes('preferences') || 'preferences' in patch)
+                        ) {
+                          return { data: null, error: missingPreferences };
+                        }
+                        const existing = store.profiles.get(userId);
+                        if (!existing) {
+                          return { data: null, error: { message: 'Profile not found' } };
+                        }
+                        const updated: ProfileDbRow = {
+                          ...existing,
+                          ...patch,
+                          updated_at: getNow().toISOString(),
+                        };
+                        store.profiles.set(userId, updated);
+                        return { data: updated, error: null };
+                      },
+                    };
+                  },
+                };
+              },
+            };
           },
           insert(row: Partial<ProfileDbRow>) {
             return {
@@ -844,7 +883,12 @@ export function createInMemoryCommerceClient(
 
       if (table === 'orders') {
         return {
-          select() {
+          select(columns = '*') {
+            const selected = new Set(columns.split(',').map((column) => column.trim()));
+            const project = (row: OrderDbRow) =>
+              columns === '*'
+                ? { ...row }
+                : Object.fromEntries(Object.entries(row).filter(([key]) => selected.has(key)));
             return {
               eq(col1: string, val1: string) {
                 return {
@@ -855,7 +899,7 @@ export function createInMemoryCommerceClient(
                         if (!found || found.user_id !== userId) {
                           return { data: null, error: null };
                         }
-                        return { data: { ...found }, error: null };
+                        return { data: project(found), error: null };
                       },
                     };
                   },
@@ -863,7 +907,7 @@ export function createInMemoryCommerceClient(
                     const rows = [...store.orders.values()]
                       .filter((o) => col1 === 'user_id' && o.user_id === val1)
                       .sort((a, b) => b.created_at.localeCompare(a.created_at));
-                    return { data: rows.map((r) => ({ ...r })), error: null };
+                    return { data: rows.map(project), error: null };
                   },
                 };
               },

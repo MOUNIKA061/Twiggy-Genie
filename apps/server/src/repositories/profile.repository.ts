@@ -1,9 +1,19 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Allergen, City, Diet, ProfileDbRow } from '@twiggy/shared';
+import type { Allergen, City, Diet, ProfileDbRow, SoftPreferences } from '@twiggy/shared';
 import { measureDbCall } from '../utils/requestTiming.js';
+import { AppError } from '../utils/errors.js';
 
-const PROFILE_SELECT_COLUMNS =
+const LEGACY_PROFILE_SELECT_COLUMNS =
   'user_id, display_name, city, diet, allergens, default_budget_paise, address, latitude, longitude, is_eval_user, created_at, updated_at';
+
+const PROFILE_SELECT_COLUMNS = `${LEGACY_PROFILE_SELECT_COLUMNS}, preferences`;
+
+function isMissingPreferencesColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: string }).code;
+  const msg = String((err as { message?: string }).message ?? '');
+  return (code === '42703' || code === 'PGRST204') && msg.includes('preferences');
+}
 
 export interface ProfileUpdateColumns {
   display_name?: string | null;
@@ -14,6 +24,7 @@ export interface ProfileUpdateColumns {
   address?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  preferences?: SoftPreferences;
 }
 
 export interface CreateEvalProfileInput {
@@ -33,10 +44,24 @@ export async function findProfileByUserId(
   );
 
   if (error) {
+    // Graceful backward compatibility before the optional preferences migration is applied.
+    if (isMissingPreferencesColumnError(error)) {
+      const legacy = await measureDbCall(() =>
+        client
+          .from('profiles')
+          .select(LEGACY_PROFILE_SELECT_COLUMNS)
+          .eq('user_id', userId)
+          .maybeSingle(),
+      );
+      if (legacy.error) throw legacy.error;
+      return legacy.data ? { ...(legacy.data as ProfileDbRow), preferences: {} } : null;
+    }
     throw error;
   }
 
-  return data as ProfileDbRow | null;
+  return data
+    ? { ...(data as ProfileDbRow), preferences: (data as ProfileDbRow).preferences ?? {} }
+    : null;
 }
 
 /**
@@ -85,10 +110,29 @@ export async function updateProfileRow(
     .single();
 
   if (error) {
+    if (isMissingPreferencesColumnError(error)) {
+      if (updates.preferences !== undefined) {
+        throw new AppError({
+          statusCode: 503,
+          code: 'PROFILE_PREFERENCES_UNAVAILABLE',
+          message: 'Food preferences cannot be saved yet. Try again after the service is updated.',
+        });
+      }
+      const legacy = await measureDbCall(() =>
+        client
+          .from('profiles')
+          .update(updates)
+          .eq('user_id', userId)
+          .select(LEGACY_PROFILE_SELECT_COLUMNS)
+          .single(),
+      );
+      if (legacy.error) throw legacy.error;
+      return { ...(legacy.data as ProfileDbRow), preferences: {} };
+    }
     throw error;
   }
 
-  return data as ProfileDbRow;
+  return { ...(data as ProfileDbRow), preferences: (data as ProfileDbRow).preferences ?? {} };
 }
 
 export async function insertEvalProfileRow(
@@ -106,12 +150,12 @@ export async function insertEvalProfileRow(
       default_budget_paise: input.default_budget_paise,
       is_eval_user: true,
     })
-    .select(PROFILE_SELECT_COLUMNS)
+    .select(LEGACY_PROFILE_SELECT_COLUMNS)
     .single();
 
   if (error) {
     throw error;
   }
 
-  return data as ProfileDbRow;
+  return { ...(data as ProfileDbRow), preferences: {} };
 }

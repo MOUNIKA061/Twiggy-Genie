@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAX_ITEM_QUANTITY,
   type CartDto,
+  type Cuisine,
   type GenieApprovalPreview,
   type GenieRecommendationItem,
   type GenieStreamEvent,
@@ -13,6 +14,7 @@ import {
 } from '@twiggy/shared';
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { z } from 'zod';
+import { findDishById } from '../repositories/catalog.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import {
   addCartItem,
@@ -129,6 +131,8 @@ export interface BuildGenieToolsOptions {
   toolScope?: GenieToolScope;
   /** Explicit constraints from the active user turn/conversation. These outrank model guesses. */
   activeConstraints?: PersistedUserConstraints;
+  requestedCuisine?: Cuisine | null;
+  requestedRestaurant?: { id: string; name: string };
   lifecycleOptions?: OrderLifecycleOptions;
 }
 
@@ -427,6 +431,20 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
 
         const meta = recordStart(name, args);
         try {
+          if (options.requestedRestaurant && (name === 'get_menu' || name === 'add_to_cart')) {
+            const actualRestaurant =
+              name === 'get_menu'
+                ? args.restaurant_id
+                : typeof args.dish_id === 'string'
+                  ? (await findDishById(adminClient, args.dish_id))?.restaurant_id
+                  : undefined;
+            if (actualRestaurant !== options.requestedRestaurant.id) {
+              const message =
+                'This item or menu is from a different restaurant. Ask before switching.';
+              recordEnd(meta, name, false, message, 'REQUESTED_RESTAURANT_MISMATCH');
+              return { error: 'REQUESTED_RESTAURANT_MISMATCH', message };
+            }
+          }
           if (MUTATING_TOOLS.has(name)) {
             state.hasMutatedState = true;
           }
@@ -547,7 +565,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
         const requestedCategory =
           singleRequiredCategory ??
           args.category ??
-          (args.cuisine === 'Desserts' ? 'dessert' : undefined) ??
+          (!options.requestedCuisine && args.cuisine === 'Desserts' ? 'dessert' : undefined) ??
           inferRequestedDishCategory(args.query) ??
           null;
         const effectiveMaxPrice = activeConstraints?.maxBudgetInr ?? args.max_price;
@@ -603,13 +621,16 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
               sanitizedQuery.trim(),
             );
           const effectiveDishQuery = isGenericCategoryToken ? undefined : sanitizedQuery;
-          const effectiveCuisine = requestedCategory === 'dessert' ? 'Desserts' : args.cuisine;
+          const effectiveCuisine =
+            options.requestedCuisine ??
+            (requestedCategory === 'dessert' ? 'Desserts' : args.cuisine);
 
           const searchRes = await searchRestaurants(
             adminClient,
             {
               ...(profile?.city ? { city: profile.city } : {}),
               ...(effectiveCuisine ? { cuisine: effectiveCuisine } : {}),
+              ...(options.requestedRestaurant ? { q: options.requestedRestaurant.name } : {}),
               ...(effectiveDiet ? { diet: effectiveDiet } : {}),
               open_now: true,
               page: 1,
@@ -627,6 +648,7 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
           );
 
           const targetRestaurants = searchRes.restaurants
+            .filter((r) => !options.requestedRestaurant || r.id === options.requestedRestaurant.id)
             .filter((r) => !args.exclude_restaurant_id || r.id !== args.exclude_restaurant_id)
             .slice(0, requestedCategory === 'dessert' ? 6 : 4);
 
@@ -819,10 +841,13 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             effectiveDishQuery && !requestedCategory ? poolCandidates : undefined,
           );
 
-          const fullRecs = [...ranked.exactMatches, ...ranked.relaxedAlternatives];
+          const fallbackRecs =
+            effectiveMaxEta === undefined && effectiveMaxPrice === undefined
+              ? ranked.relaxedAlternatives
+              : [];
           // Decision-making default: return 1 clear Best Pick + up to 2 distinct alternatives.
           const recs = selectDecisionRecommendations(
-            ranked.exactMatches.length > 0 ? ranked.exactMatches : fullRecs,
+            ranked.exactMatches.length > 0 ? ranked.exactMatches : fallbackRecs,
           );
           if (ranked.exactMatches.length > 0 && ranked.relaxedAlternatives.length > 0) {
             for (const alt of ranked.relaxedAlternatives) {

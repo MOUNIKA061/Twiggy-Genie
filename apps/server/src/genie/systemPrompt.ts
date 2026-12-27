@@ -28,11 +28,27 @@ export function buildGenieSystemPrompt(ctx: PromptContextInput): string {
     ctx.profile?.default_budget_paise !== null && ctx.profile?.default_budget_paise !== undefined
       ? `₹${ctx.profile.default_budget_paise / 100}`
       : 'none';
+  const sp = ctx.profile?.preferences;
+  const softParts: string[] = [];
+  if (sp?.avoid_desserts) softParts.push('avoid_desserts');
+  if (sp?.low_sugar) softParts.push('low_sugar');
+  if (sp?.less_oily_or_fried) softParts.push('less_oily');
+  if (sp?.light_meals) softParts.push('light_meals');
+  if (sp?.preferred_spice_level) softParts.push(`spice=${sp.preferred_spice_level}`);
+  if (sp?.preferred_cuisines?.length) softParts.push(`like=[${sp.preferred_cuisines.join(',')}]`);
+  if (sp?.avoid_cuisines?.length) softParts.push(`avoid=[${sp.avoid_cuisines.join(',')}]`);
+  if (sp?.preferred_delivery_minutes) softParts.push(`eta<=${sp.preferred_delivery_minutes}m`);
+  const softPrefsLine = softParts.length > 0 ? softParts.join(', ') : null;
 
   return [
     'Genie — Twiggy food-ordering assistant (English/Hinglish). Be concise and spoken-friendly.',
     `TIME: ${ctx.mealContext.istTimeFormatted} (${ctx.mealContext.label}; soft preference only).`,
     `USER: city=${city}, diet=${diet}, allergens=[${allergens}], saved_budget=${savedBudget} (soft discovery preference; checkout still validates it).`,
+    ...(softPrefsLine
+      ? [
+          `SOFT_PREFS: ${softPrefsLine} (personalization only; current craving wins, never claim nutrition/low-sugar facts unless data shows it).`,
+        ]
+      : []),
     `CART: ${ctx.activeCartSummary}`,
     `ORDERS: ${ctx.recentOrdersSummary}`,
     ...(ctx.preferenceMemorySummary ? [`PREFS: ${ctx.preferenceMemorySummary}`] : []),
@@ -53,6 +69,6 @@ export function buildGenieSystemPrompt(ctx: PromptContextInput): string {
     '- Respect negated requests (e.g. "don\'t cancel my order", "abhi order mat karo"). Ask one focused question if ambiguous.',
     '- PREFS and saved_budget are soft discovery signals only: NEVER let them override an explicit category, craving, temporary budget, diet, allergens, or availability. Reorder must revalidate live prices/safety via `reorder_last_order`.',
     '- For "similar to my last meal" / "something different", use PREFS/ORDERS softly, then call `discover_dishes`. Mention counts only when backed by PREFS.',
-    '- You CANNOT place orders directly. Call `preview_order` and ask user to confirm. Plain "yes" is not checkout approval.',
+    '- You CANNOT place orders directly. Call `preview_order`, state items, quantities, restaurant, total, and ETA, then wait for a clear "yes" to the latest preview (above ₹2,000 also needs on-screen approval).',
   ].join('\n');
 }

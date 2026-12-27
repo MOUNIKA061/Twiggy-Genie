@@ -1,3 +1,4 @@
+import type { Cuisine } from '@twiggy/shared';
 import { getMinutesSinceMidnightInIST } from '../guardrails/openingHours.js';
 
 export type MealPeriod = 'breakfast' | 'lunch' | 'evening_snacks' | 'dinner' | 'late_night';
@@ -8,6 +9,25 @@ export interface MealContext {
   label: string;
   istMinutes: number;
   istTimeFormatted: string;
+}
+
+const EXPLICIT_CUISINES = [
+  ['Chinese', /\bchinese\b/i],
+  ['North Indian', /\bnorth indian\b/i],
+  ['South Indian', /\bsouth indian\b/i],
+  ['Street Food', /\bstreet food\b/i],
+] as const satisfies ReadonlyArray<readonly [Cuisine, RegExp]>;
+
+/** A single named cuisine is a constraint. Dish names alone do not imply a restaurant cuisine. */
+export function inferExplicitCuisine(text: string): Cuisine | null {
+  const matches = EXPLICIT_CUISINES.filter(([, pattern]) => pattern.test(text));
+  if (matches.length !== 1) return null;
+  const [cuisine, pattern] = matches[0]!;
+  const match = pattern.exec(text);
+  const before = text.slice(0, match?.index ?? 0);
+  return /\b(?:no|not|avoid|without|except|anything but|don't want)\s+(?:any\s+)?$/i.test(before)
+    ? null
+    : cuisine;
 }
 
 /**

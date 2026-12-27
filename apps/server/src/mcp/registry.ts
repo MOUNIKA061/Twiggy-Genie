@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import { getCurrentTiming, setTimingOperation } from '../utils/requestTiming.js';
 import { getMcpContext } from './context.js';
 import { buildToolErrorResult, buildToolSuccessResult, mapToolError } from './errors.js';
+import { mcpOutputSchemas } from './outputSchemas.js';
 import { addToCartTool } from './tools/addToCart.js';
 import { cancelOrderTool } from './tools/cancelOrder.js';
 import { getMenuTool } from './tools/getMenu.js';
@@ -80,6 +81,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: searchRestaurantsTool.title,
       description: searchRestaurantsTool.description,
       inputSchema: searchRestaurantsTool.inputSchema,
+      outputSchema: mcpOutputSchemas.search_restaurants,
       annotations: searchRestaurantsTool.annotations,
     },
     (args) =>
@@ -97,6 +99,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: getMenuTool.title,
       description: getMenuTool.description,
       inputSchema: getMenuTool.inputSchema,
+      outputSchema: mcpOutputSchemas.get_menu,
       annotations: getMenuTool.annotations,
     },
     (args) =>
@@ -109,6 +112,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: addToCartTool.title,
       description: addToCartTool.description,
       inputSchema: addToCartTool.inputSchema,
+      outputSchema: mcpOutputSchemas.add_to_cart,
       annotations: addToCartTool.annotations,
     },
     (args) =>
@@ -126,6 +130,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: viewCartTool.title,
       description: viewCartTool.description,
       inputSchema: viewCartTool.inputSchema,
+      outputSchema: mcpOutputSchemas.view_cart,
       annotations: viewCartTool.annotations,
     },
     (args) =>
@@ -138,6 +143,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: previewOrderTool.title,
       description: previewOrderTool.description,
       inputSchema: previewOrderTool.inputSchema,
+      outputSchema: mcpOutputSchemas.preview_order,
       annotations: previewOrderTool.annotations,
     },
     (args) =>
@@ -155,6 +161,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: placeOrderTool.title,
       description: placeOrderTool.description,
       inputSchema: placeOrderTool.inputSchema,
+      outputSchema: mcpOutputSchemas.place_order,
       annotations: placeOrderTool.annotations,
     },
     (args) =>
@@ -172,6 +179,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: trackOrderTool.title,
       description: trackOrderTool.description,
       inputSchema: trackOrderTool.inputSchema,
+      outputSchema: mcpOutputSchemas.track_order,
       annotations: trackOrderTool.annotations,
     },
     (args) =>
@@ -189,6 +197,7 @@ export function registerAllMcpTools(server: McpServer): void {
       title: cancelOrderTool.title,
       description: cancelOrderTool.description,
       inputSchema: cancelOrderTool.inputSchema,
+      outputSchema: mcpOutputSchemas.cancel_order,
       annotations: cancelOrderTool.annotations,
     },
     (args) =>

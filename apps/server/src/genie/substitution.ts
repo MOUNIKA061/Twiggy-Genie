@@ -80,8 +80,13 @@ export function parseDishSubstitutionIntent(message: string): DishSubstitutionIn
       trimmed,
     );
   if (enMatch?.[1] && enMatch[2]) {
-    // Exclude "change quantity to 2" which belongs to quantity editing.
-    if (/^(?:the\s+|d\d{4,}\s+)?(?:quantity|qty)\b/i.test(enMatch[1].trim())) {
+    // Exclude quantity edits and profile/preference changes from dish substitution.
+    if (
+      /^(?:the\s+|d\d{4,}\s+)?(?:quantity|qty)\b/i.test(enMatch[1].trim()) ||
+      /\b(?:preference|preferences|preferred|spice\s+level|default\s+budget|budget|diet|allergen|allergens|allergy|allergies|profile|language|delivery\s+time)\b/i.test(
+        enMatch[1].trim(),
+      )
+    ) {
       return null;
     }
     return { from: enMatch[1].trim(), to: enMatch[2].trim() };

@@ -36,7 +36,9 @@ export interface RouteDependencies {
 export function createRoutes(env: EnvConfig, logger: Logger, deps: RouteDependencies = {}): Router {
   const router = Router();
   const systemController = createSystemController(env);
-  const profileController = createProfileController();
+  const profileController = createProfileController({
+    ...(deps.getAdminClient ? { getAdminClient: deps.getAdminClient } : {}),
+  });
   const catalogController = createCatalogController({
     env,
     ...(deps.getAnonClient ? { getAnonClient: deps.getAnonClient } : {}),

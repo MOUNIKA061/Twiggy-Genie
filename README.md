@@ -2,24 +2,31 @@
 
 Competition-grade, safety-first AI-powered food ordering platform built as a TypeScript monorepo.
 
-> **Current status:** **Final Release Candidate (`release/final-genie-experience`) — Awaiting Merge/Deploy Approval.** Includes mandatory email verification (`403 EMAIL_NOT_VERIFIED` backend + `AuthCallbackPage` frontend), safe provider-failover classification (`AI_AUTH_INVALID` is non-retryable, failover-eligible on read-only turns, non-recoverable when all providers fail), narrowing-only turn-level `dietOverride` enforcement, multi-restaurant atomic checkout (`MULTI_RESTAURANT_CART=true`, Migration 6 applied on Supabase Cloud `Twiggy-Genie`), descriptive dish substitution with compensating rollback, past-order preference memory, live SSE simulated order tracking (`LiveOrderCard.tsx`), and Genie Live voice mode.
+Production uses [Vercel](https://twiggy-genie-omega-puce.vercel.app) and [Render](https://twiggy-genie-8o5o.onrender.com). The [public MCP endpoint](https://twiggy-genie-8o5o.onrender.com/mcp) uses Streamable HTTP with a per-user bearer token. Orders and delivery tracking are simulated.
+
+**December 27 acceptance audit.** Application commit `4cba4f2` passed 205 automated tests, CI, database validation, Docker validation, 40 offline fixtures and the 15-scenario live MCP simulation. The final after-hours, 25-intent live run recorded **13 expected outcomes** with six completed tasks, five supported safety refusals and two clarifications. Ten no-match cases require review and two quantity requests failed the empty-cart clarification rubric. No checked safety violation, unauthorized order or duplicate order was observed. The fixed-fixture challenge passed 12/12 on `e6e805e` during operating hours. Its final-SHA rerun was blocked by closed fixture restaurants.
+
+See the [acceptance metrics and evidence scope](docs/EVALUATION_REPORT.md#december-27-acceptance-audit) before comparing runs. The candidate is separate from production and the target database still lacks the soft-preferences migration. Physical voice and real inbox delivery remain open.
+
+> **Acceptance audit baseline:** the clean profile/catalogue candidate at `13f3bd2` passed 200 automated tests, dataset validation and all three GitHub Actions checks for that SHA. A live run from that build scored 25/25 under the previous grader, counting 17 completed tasks, two expected refusals and six responses classified as clarifications. The previous grader accepted any nonempty answer in some cases. Its headline score should be read as historical harness output.
 >
-> **Latest verified results:**
+> **Stricter acceptance rerun at `8c6f302`:** 202 automated tests passed. The live 25-intent run recorded 14 completed tasks, four expected refusals, two incorrect responses and five cases requiring review, with zero observed recommendation or unauthorized-order violations in the checked signals. The MCP simulation caught a grouped checkout response regression that the test double had missed. The subsequent source patch fixes the missing database field selection and verifies that persisted order history retains the group ID.
 >
-> - **Automated suite:** `37/37` files, **`183/183`** tests passed (`vitest run`)
+> **Historical evidence from earlier builds**
+>
 > - **Live MCP simulation (`scripts/eval-mcp-15.mjs`):** **`15/15`** passed _(self-designed simulation over real Streamable HTTP `/mcp` + Supabase Cloud, NOT judges' official hidden tests)_
 > - **Live 25-intent evaluation (`scripts/eval-live-25-excellence.mjs` → `docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json`):** **`25/25` (`100%`)** (`task_success: 18`, `safety_refusal: 3`, `clarification: 4`), **`0`** constraint violations, **`0`** unauthorized/duplicate orders, **`0`** retries, **`avg_tool_calls = 1.4`**, **`p50 = 7,666.37 ms`**, **`p95 = 20,366.79 ms`**, **`avg = 8,417.11 ms`**, **`118,345` in / `2,220` out tokens**, **`$0.041056`** _(executed on post-`6f984a0` build with provider-failover fix)_
 > - **Live 12-scenario challenge suite (`scripts/eval-challenge-suite.mjs` → `docs/CHALLENGE_SUITE_RESULTS.json`):** **`12/12`** passed _(executed on post-`6f984a0` build with provider-failover fix)_
 > - **Targeted live Step-3 Genie scenarios (post-`dietOverride` fix):** **`7/7`** passed (0-token/0-tool greeting fast path, non-veg user requesting veg desserts, spicy → dessert pivot, explicit ₹250 budget change, mood discovery, empty-category zero unrelated recommendations, and `"Add the first one"` adding veg `Kadai Paneer (Regular)`)
 > - **Historical preserved evidence:** `40/40` deterministic engine (`docs/EVALUATION_RESULTS.json`), `24/25` pre-Migration-6 (`docs/LIVE_EVALUATION_RESULTS.json`), `24/25` post-Migration-6 (`docs/LIVE_EVALUATION_FINAL_RESULTS.json`).
-> - **Simulated tracking & pending checks:** Order tracking is timestamp-simulated (no real GPS). Supabase Cloud Dashboard auth URLs/Confirm Email toggle, real inbox verification click-through, physical Android/iOS mic/speaker voice testing, external MCP GUI clients (Claude/Cursor/ChatGPT), and final Render/Vercel deploy remain pending.
+>   **Pending checks:** physical Android and iOS voice acceptance, real inbox delivery, and MCP Inspector GUI acceptance. The official TypeScript SDK was exercised against production separately.
 
 ## Technology Stack
 
 - **Frontend (`@twiggy/web`):** React 19, Vite 8, TypeScript 5.9, Tailwind CSS v4, React Router v7, TanStack Query v5, Lucide React, Web Speech API (Genie Live)
 - **Backend (`@twiggy/server`):** Node.js 22+, Express 5, TypeScript 5.9, Zod v4, Pino, Helmet, CORS, `express-rate-limit`, Supabase JS SDK, Official MCP TypeScript SDK (Streamable HTTP), Vercel AI SDK (`gemini-3.5-flash-lite` + Groq `openai/gpt-oss-20b` failover)
 - **Shared (`@twiggy/shared`):** Shared constants, TypeScript types, approval classifier, and Zod v4 schemas
-- **Database & Auth:** Supabase PostgreSQL (6 migrations, 12 RLS-protected tables, atomic checkout RPCs), Supabase Auth (Custom SMTP via Brevo)
+- **Database & Auth:** Supabase PostgreSQL, RLS and atomic checkout RPCs. The source includes a seventh migration for persistent soft preferences. Verify it in the target project before enabling those edits. Supabase Auth supports the documented Brevo SMTP setup.
 - **Testing & Quality:** Vitest 5, Supertest 7, pgTAP (`70` planned assertions), ESLint 10, Prettier 3, Docker validation, GitHub Actions
 - **Deployment Targets:** Render (`render.yaml`, backend) & Vercel (`vercel.json`, frontend)
 
@@ -32,7 +39,7 @@ Competition-grade, safety-first AI-powered food ordering platform built as a Typ
 ## Installation
 
 ```bash
-npm install
+npm ci
 ```
 
 Optional: copy the example environment files for local overrides (shell mode starts cleanly without Supabase or AI credentials):
@@ -95,7 +102,7 @@ npm run dev:web
 **Reproducible evaluation & verification scripts:**
 
 - `node scripts/eval-mcp-15.mjs` — 15-scenario live Streamable HTTP `/mcp` hidden-test simulation (dynamic open restaurants)
-- `node scripts/eval-live-25-excellence.mjs` — corrected live 25-intent evaluation (`docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json`)
+- `node scripts/eval-live-25-excellence.mjs` — live 25-intent evaluation. Build the application first and point the runner at the matching server. It writes `docs/LIVE_EVALUATION_EXCELLENCE_RESULTS.json` and uses disposable accounts.
 - `node scripts/eval-challenge-suite.mjs` — 12-scenario live challenge suite (`docs/CHALLENGE_SUITE_RESULTS.json`)
 - `npx tsx scripts/eval-phase8.ts` — 40/40 deterministic ranking & guardrail evaluation (`docs/EVALUATION_RESULTS.json`)
 

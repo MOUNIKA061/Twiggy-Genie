@@ -403,7 +403,10 @@ export async function previewOrder(
     approved_total_paise: totalPaise,
     checkout_snapshot: {
       items: snapshotItems,
+      display_items: previewItems.map((it) => ({ dish_id: it.dish_id, name: it.name })),
       subtotal_paise: subtotalPaise,
+      delivery_fee_paise: Math.max(0, totalPaise - subtotalPaise),
+      estimated_delivery_minutes: combinedEstimatedMinutes,
       diet: profile.diet,
       allergens: [...new Set(profile.allergens)].sort(),
       delivery_address_snapshot: deliveryAddressSnapshot,
@@ -604,14 +607,15 @@ export async function placeOrder(
     });
   }
 
+  const usedConfirmation = () =>
+    new AppError({
+      statusCode: 409,
+      code: 'CONFIRMATION_USED',
+      message: 'Confirmation has already been used',
+    });
+  if (confirmation.used_at) throw usedConfirmation();
+
   if (!cart || cart.id !== confirmation.cart_id) {
-    if (confirmation.used_at) {
-      throw new AppError({
-        statusCode: 409,
-        code: 'CONFIRMATION_USED',
-        message: 'Confirmation has already been used',
-      });
-    }
     throw new AppError({
       statusCode: 409,
       code: 'CONFIRMATION_MISMATCH',
@@ -620,6 +624,17 @@ export async function placeOrder(
   }
 
   const cartItems = await listCartItems(adminClient, cart.id);
+  if (cartItems.length === 0) {
+    // A concurrent placement can consume the confirmation between our first
+    // read and the item query while leaving the active cart row intact.
+    const current = await findConfirmationById(adminClient, confirmationId);
+    if (current?.user_id === userId && current.used_at) throw usedConfirmation();
+    throw new AppError({
+      statusCode: 409,
+      code: 'CONFIRMATION_MISMATCH',
+      message: 'Your cart changed since preview. Review the order again.',
+    });
+  }
   const uniqueRestIds = [...new Set(cartItems.map((i) => i.restaurant_id))].sort();
   const restRows = await Promise.all(
     uniqueRestIds.map((id) => findRestaurantById(adminClient, id)),
@@ -802,8 +817,9 @@ export async function placeOrder(
       );
     }
     const allUserOrders = await listOrders(adminClient, userId, now);
-    const created =
-      allUserOrders.find((o) => o.confirmation_id === confirmationId) ?? allUserOrders[0];
+    const created = allUserOrders.find(
+      (o) => o.confirmation_id === confirmationId && o.checkout_group_id === groupId,
+    );
     if (!created) {
       throw new AppError({
         statusCode: 500,

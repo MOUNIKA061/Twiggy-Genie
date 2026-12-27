@@ -25,6 +25,26 @@ const anon = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISH
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+// The substitution, checkout and quantity cases share fixed Bengaluru dishes.
+// Check their setup before provisioning a test account or grading empty-cart fallout.
+const requiredRestaurants = ['R001', 'R025'];
+const fixtureAvailability = await Promise.all(
+  requiredRestaurants.map(async (id) => {
+    const response = await fetch(`${BASE}/api/restaurants/${id}`);
+    const result = await response.json();
+    if (!response.ok || typeof result.data?.currently_open !== 'boolean') {
+      throw new Error(`Cannot verify challenge fixture restaurant ${id}`);
+    }
+    return { id, open: result.data.currently_open };
+  }),
+);
+const closedFixtures = fixtureAvailability.filter((fixture) => !fixture.open);
+if (closedFixtures.length > 0) {
+  throw new Error(
+    `Challenge not run: fixed fixture restaurant(s) ${closedFixtures.map((fixture) => fixture.id).join(', ')} are closed. Run during their published opening hours in IST.`,
+  );
+}
+
 async function chat(jwt, message, conversationId) {
   const t0 = performance.now();
   const res = await fetch(`${BASE}/api/chat`, {
@@ -205,15 +225,17 @@ try {
     headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
     body: '{}',
   }).then((r) => r.json());
-  const mo = await fetch(`${BASE}/api/orders`, {
+  const placedResponse = await fetch(`${BASE}/api/orders`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ confirmation_id: mp.data.confirmation_id }),
-  }).then((r) => r.json());
+  });
+  const mo = await placedResponse.json();
   const { data: persistedGroupOrders } = await admin
     .from('orders')
-    .select('id,restaurant_id,total_paise')
+    .select('id,restaurant_id,total_paise,checkout_group_id')
     .eq('user_id', userId)
+    .eq('confirmation_id', mp.data.confirmation_id)
     .order('created_at', { ascending: false })
     .limit(5);
   const orderIds = (persistedGroupOrders ?? []).map((o) => o.id);
@@ -223,9 +245,14 @@ try {
   record(
     4,
     'Multi-restaurant atomic checkout (2 restaurants, 1 confirmation)',
-    orderIds.length === 2,
+    placedResponse.status === 201 &&
+      mo.success === true &&
+      orderIds.includes(mo.data?.id) &&
+      orderIds.length === 2 &&
+      Boolean(mo.data?.checkout_group_id) &&
+      persistedGroupOrders.every((order) => order.checkout_group_id === mo.data.checkout_group_id),
     0,
-    `createdOrders=${orderIds.length} groupTotal=₹${groupTotalInr} primaryRestTotal=₹${mo.data?.total_inr}`,
+    `http=${placedResponse.status} createdOrders=${orderIds.length} groupTotal=₹${groupTotalInr} primaryRestTotal=₹${mo.data?.total_inr}`,
   );
 
   // 5. Live tracking inside Genie ("Where is my order?") + real SSE stream
