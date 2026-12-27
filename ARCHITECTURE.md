@@ -32,29 +32,28 @@ flowchart TB
 - **State & Data Fetching:** TanStack Query v5 manages server state, caching, retries, and polling.
 - **Error Resilience:** Global `ErrorBoundary` catches rendering failures without crashing the shell.
 - **Environment Isolation:** `src/lib/env.ts` reads only `VITE_`-prefixed public variables. Server secrets can never enter the browser bundle.
-- **Phase 1 Scope:** Only the landing/status dashboard is active; it calls live `/health`, `/ready`, and `/api/v1/status` endpoints. All other routes are honest placeholders with zero mock auth, AI, or order data.
+- **Active Consumer & Developer Surfaces:** Restaurant discovery, menus, global multi-restaurant cart drawer, Genie chat with expandable tool trace and live SSE order cards (`LiveOrderCard.tsx`), Genie Live voice mode, order tracking/cancellation, profile preferences, and developer MCP token console.
 
 ## 3. Backend Module Responsibilities (`apps/server`)
 
-| Folder              | Responsibility                                                                                                                      | Status                    |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `src/config/`       | Zod-validated environment configuration & readiness flags                                                                           | Implemented (Phase 1)     |
-| `src/db/`           | User-scoped, anon, and server-only privileged Supabase clients (`supabase.ts`)                                                      | Implemented (Phase 2)     |
-| `src/middleware/`   | Request IDs, Pino HTTP logging, `AsyncLocalStorage` timing (`Server-Timing` in dev), rate limiting, 404, centralized error handling | Implemented (Phase 1–4.1) |
-| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders                                                         | Implemented (Phase 1)     |
-| `src/routes/`       | Express route registration (`/health`, `/ready`, `/api/v1/status`)                                                                  | Implemented (Phase 1)     |
-| `src/controllers/`  | Thin HTTP request/response adapters                                                                                                 | Implemented (Phase 1)     |
-| `src/services/`     | Core business logic shared by REST and MCP (`system.service.ts` checks real DB read)                                                | Foundation (Phase 1–2)    |
-| `src/repositories/` | PostgreSQL / Supabase data access                                                                                                   | Planned (Phase 3–4)       |
-| `src/mcp/`          | Stateless Streamable HTTP MCP server (`/mcp`), auth, Host/Origin guards, and 8 tools                                                | Implemented (Phase 5)     |
-| `src/genie/`        | Vercel AI SDK + Gemini orchestration, ephemeral MCP client, discovery ranking, and trusted approval controller                      | Implemented (Phase 6)     |
-| `src/agent/`        | Legacy placeholder directory superseded by `src/genie/`                                                                             | Superseded                |
-| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks                                                               | Planned (Phase 4)         |
-| `src/simulator/`    | Simulated order lifecycle progression                                                                                               | Planned (Phase 4)         |
+| Folder              | Responsibility                                                                                                                               | Status      |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `src/config/`       | Zod-validated environment configuration & readiness flags                                                                                    | Implemented |
+| `src/db/`           | User-scoped, anon, and server-only privileged Supabase clients (`supabase.ts`)                                                               | Implemented |
+| `src/middleware/`   | Request IDs, Pino HTTP logging, `AsyncLocalStorage` timing (`Server-Timing` in dev), rate limiting, 404, centralized error handling          | Implemented |
+| `src/utils/`        | Pino logger (with secret redaction), `AppError`, response envelope builders                                                                  | Implemented |
+| `src/routes/`       | Express route registration (health, profile, catalog, cart, orders + SSE, conversations, chat, MCP tokens, eval token, `/mcp`)               | Implemented |
+| `src/controllers/`  | Thin HTTP request/response adapters                                                                                                          | Implemented |
+| `src/services/`     | Core business logic shared by REST, MCP, and Genie (`catalog`, `cart`, `order`, `eta`, `evalAuth`, `mcpAuth`, `conversation`, `system`)      | Implemented |
+| `src/repositories/` | PostgreSQL / Supabase data access                                                                                                            | Implemented |
+| `src/mcp/`          | Stateless Streamable HTTP MCP server (`/mcp`), auth, Host/Origin guards, and 8 mandatory tools                                               | Implemented |
+| `src/genie/`        | Vercel AI SDK + Gemini/Groq failover, ephemeral MCP client, discovery ranking, `substitution.ts`, `preferenceMemory.ts`, approval controller | Implemented |
+| `src/guardrails/`   | Deterministic diet, allergen, budget, open-hours, confirmation checks                                                                        | Implemented |
+| `src/simulator/`    | Restart-safe simulated order lifecycle progression (`demo` / `normal` modes)                                                                 | Implemented |
 
 Separating `createApp()` (`src/app.ts`) from `server.listen()` (`src/index.ts`) lets Supertest run full HTTP integration tests without binding to a network port.
 
-## 4. Proposed Database ER Diagram (Phase 2 Blueprint)
+## 4. Database ER Diagram (12 RLS-Protected Tables)
 
 See [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) for column types, indexes, constraints, and RLS details.
 
@@ -75,7 +74,7 @@ erDiagram
   CONVERSATIONS ||--o{ MESSAGES : has
 ```
 
-## 5. Authentication, Authorization & MCP Token Flow (Phase 3 Implemented)
+## 5. Authentication, Authorization & MCP Token Flow
 
 - **Supabase Auth lifecycle (Web):** `@twiggy/web` uses the official Supabase browser SDK (`src/lib/supabase.ts`) with only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Sessions persist and auto-refresh via the SDK; `AuthProvider` listens to `onAuthStateChange` with unsubscribe cleanup. `ProtectedRoute` waits during session restoration, redirects unauthenticated users to `/login?next=...`, and redirects authenticated users with incomplete profiles (`!city || !diet`) to `/onboarding`. Transactional auth emails (signup confirmation, password reset, email change, magic link) are delivered through **Supabase Custom SMTP backed by Brevo** (`supabase/templates/*.html`), with zero Brevo credentials stored in application `.env` files.
 - **Authentication vs Authorization (Backend):** `createRequireAuth` validates `Authorization: Bearer <jwt>` through `anonClient.auth.getUser(token)` (never unverified decoding or user-editable metadata). Valid calls bind a common trusted `AuthenticatedUser` to `req.auth` and a fresh request-scoped RLS-enforced client to `req.supabase`. Upstream outages return `503`; invalid/expired tokens return `401`.
@@ -134,7 +133,7 @@ These rules will be enforced deterministically in backend code and PostgreSQL co
 
 - **Modular monolith over microservices:** Keeps transactions atomic, eliminates distributed-systems overhead, and lets REST, MCP, and the agent share one service layer.
 - **Exact integer paise over floats:** Eliminates rounding discrepancies in budget enforcement and confirmation checks.
-- **No Redis / vector DB in Phase 1:** Dataset is 120 restaurants and 3,000 dishes — PostgreSQL relational indexes (`GIN` on `allergens`, B-tree on `city`/`price_paise`) handle filtering deterministically and accurately.
+- **No Redis / vector DB required:** Dataset is 120 restaurants and 3,000 dishes — PostgreSQL relational indexes (`GIN` on `allergens`, B-tree on `city`/`price_paise`) handle filtering and deterministic past-order preference extraction (`preferenceMemory.ts`) accurately without embeddings or extra paid services.
 - **TypeScript 5.9.3 (pinned):** Avoided TS 7.x because `typescript-eslint@8.77.0` currently requires `typescript >=4.8.4 <6.1.0`.
 - **Zod v4 across shared/server:** Single validation source of truth shared between runtime env checks, API contracts, and future MCP schemas.
 
@@ -143,5 +142,18 @@ These rules will be enforced deterministically in backend code and PostgreSQL co
 - **Dish substitution (`substitute_cart_item`):** Implemented as **add-first ordering with compensating rollback** (pre-validates replacement safety, availability, quantity limits, and intended final cart total before mutating; restores prior quantity or removes replacement if original removal fails). It is **not** a single atomic PostgreSQL RPC transaction (no new cloud migration added).
 - **Simulated order tracking:** Lifecycle progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) is deterministically derived from persisted timestamps (`ORDER_SIM_MODE`); no real GPS or driver telemetry exists.
 - **Voice support:** Browser-native Web Speech API (`SpeechRecognition` / `SpeechSynthesis`), subject to browser compatibility and vendor remote recognition services.
-- **Code splitting:** Heavy routes (`GeniePage`, `DevelopersPage`, orders, catalog, profile, auth) use `React.lazy()` + `<Suspense>`, reducing the initial entry chunk from `888.59 kB` (`253.33 kB` gzip) to `680.85 kB` (`196.66 kB` gzip).
+- **Code splitting:** Heavy routes (`GeniePage`, `DevelopersPage`, orders, catalog, profile, auth) use `React.lazy()` + `<Suspense>`, reducing the initial entry chunk from `888.59 kB` (`253.33 kB` gzip) to `680.85 kB` (`196.65 kB` gzip).
 - **Deployment status:** `render.yaml` and `vercel.json` are configured; public production deployment awaits approval.
+
+## 10. Technical Walkthrough (Design Rationale)
+
+1. **Why MCP instead of REST only:** Exposes a single standardized Streamable HTTP tool contract (`/mcp`) with typed Zod schemas, enabling external AI clients (MCP Inspector, Claude, Cursor) and Twiggy Genie to share identical authenticated ordering capabilities.
+2. **Shared commerce capabilities:** REST controllers, `/mcp` handlers, and Genie's internal helpers (`discover_dishes`, `list_orders`, `reorder_last_order`, `update_cart_item`, `remove_from_cart`) all delegate to the same `catalog`, `cart`, `order`, and `guardrails` services.
+3. **Explicit confirmation prevents accidental orders:** `place_order` is removed from Genie's LLM toolset; orders require a user-bound, cart-version-bound, expiring, single-use `confirmation_id` from `preview_order` and explicit human approval via the trusted approval handler.
+4. **Deterministic safety vs. prompt-based safety:** Diet, allergen (fail-closed on unknown metadata), opening hours (IST + overnight), budget, ownership, expiry, and high-value (`> ₹2,000`) rules are enforced in TypeScript services **and** atomic PostgreSQL RPCs — never by system prompts alone.
+5. **Multi-restaurant atomic checkout:** `carts.restaurant_id` is nullable when `MULTI_RESTAURANT_CART=true`. One confirmation snapshots all restaurant groups and executes `place_multi_order_atomic`, creating one `checkout_groups` row and separate per-restaurant `orders` inside a single transaction.
+6. **Past-order preference memory:** `preferenceMemory.ts` computes frequency + 14-day recency-weighted dishes, restaurants, cuisines, typical spice, spend range, and IST meal patterns from non-cancelled orders — zero vector DBs or embeddings, strictly soft ranking signals, cold-start safe.
+7. **Live tracking without LLM calls:** `LiveOrderCard.tsx` opens one stable authenticated SSE connection to `GET /api/orders/:id/events` tied to `(accessToken, order.id)`, receiving simulated `order_status` transitions and remaining ETA with zero LLM invocations and exponential backoff reconnect.
+8. **Prompt-injection isolation:** Raw restaurant `description` fields are omitted from MCP `search_restaurants` responses, catalogue text is delimited as untrusted data, and the agent holds no `place_order` capability or `high_value_challenge` secret.
+9. **Evaluation defects discovered & fixed:** Fixed the descriptive substitution bug where `"Swap the paneer for something less spicy."` was swallowed with `tools: []` (`substitution.ts` + live catalogue discovery + final-budget check + LLM fall-through), fixed `LiveOrderCard.tsx` SSE reconnect-on-status-change, and corrected `eval-live-25-excellence.mjs` to seed real cart items for context-dependent quantity-edit intents (`#11`, `#18`, `#25`).
+10. **Remaining limitations:** Dish substitution uses add-first compensating rollback rather than a single DB transaction; order tracking is timestamp-simulated (no real GPS); voice uses browser-native Web Speech API (unverified on physical devices locally); external MCP GUI clients and public Render/Vercel URLs remain pending deployment/manual verification.
