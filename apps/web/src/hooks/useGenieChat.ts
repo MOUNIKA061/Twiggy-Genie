@@ -26,6 +26,7 @@ export interface GenieChatItem {
   content: string;
   toolTrace?: GenieToolTraceItem[];
   recommendations?: GenieRecommendationItem[];
+  preferenceAlert?: string;
   orders?: OrderDto[];
   fallbackNotice?: string;
   metrics?: GenieTurnMetrics;
@@ -37,6 +38,7 @@ export interface GenieSendResult {
   conversationId?: string | undefined;
   assistantText: string;
   recommendations: GenieRecommendationItem[];
+  preferenceAlert?: string | undefined;
   orders: OrderDto[];
   pendingApproval: GenieApprovalPreview | null;
   error?: { code?: string; message: string } | undefined;
@@ -53,6 +55,13 @@ function hydrateMessage(m: ConversationMessage): GenieChatItem {
       : {}),
     ...(Array.isArray(meta.recommendations)
       ? { recommendations: meta.recommendations as GenieRecommendationItem[] }
+      : {}),
+    ...(meta.pending_preference_conflict &&
+    typeof meta.pending_preference_conflict === 'object' &&
+    typeof (meta.pending_preference_conflict as { prompt?: unknown }).prompt === 'string'
+      ? {
+          preferenceAlert: String((meta.pending_preference_conflict as { prompt: string }).prompt),
+        }
       : {}),
     ...(meta.metrics && typeof meta.metrics === 'object'
       ? { metrics: meta.metrics as GenieTurnMetrics }
@@ -452,6 +461,15 @@ export function useGenieChat(initialConversationId?: string, options: UseGenieCh
                 updateMessages(streamKey, (prev) =>
                   prev.map((m) =>
                     m.id === assistantTempId ? { ...m, recommendations: event.items } : m,
+                  ),
+                );
+                break;
+
+              case 'preference_alert':
+                resultAccum.preferenceAlert = event.message;
+                updateMessages(streamKey, (prev) =>
+                  prev.map((m) =>
+                    m.id === assistantTempId ? { ...m, preferenceAlert: event.message } : m,
                   ),
                 );
                 break;

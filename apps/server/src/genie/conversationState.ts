@@ -9,11 +9,28 @@ export interface BoundedModelMessage {
 
 export interface PersistedUserConstraints {
   maxBudgetInr?: number;
+  /** Explicit ORDER-level total budget (distinct from item-level maxBudgetInr). */
+  totalOrderBudgetInr?: number;
   maxEtaMinutes?: number;
   requiredCategories: Array<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'>;
   spicyPreference?: 'spicy' | 'mild';
   /** Narrowing-only diet request from the current conversation turn (never weakens saved profile diet). */
   dietOverride?: 'veg' | 'jain' | 'eggetarian';
+}
+
+/**
+ * Computes remaining ORDER budget in exact integer paise (converted to whole INR floored)
+ * against the COMPLETE applicable checkout total (subtotal + delivery fees - discounts)
+ * so adding drinks/sides after a meal respects real payable charges.
+ */
+export function computeRemainingOrderBudgetInr(
+  totalOrderBudgetInr: number | undefined,
+  cartTotalPaise: number,
+): number | null {
+  if (totalOrderBudgetInr === undefined) return null;
+  const totalPaise = Math.round(totalOrderBudgetInr * 100);
+  const remainingPaise = Math.max(0, totalPaise - Math.max(0, cartTotalPaise));
+  return Math.floor(remainingPaise / 100);
 }
 
 const WORD_NUMBERS: Record<string, number> = {
@@ -155,6 +172,7 @@ export function extractActiveConstraints(
   ].slice(-8);
 
   let maxBudgetInr: number | undefined;
+  let totalOrderBudgetInr: number | undefined;
   let maxEtaMinutes: number | undefined;
   let requiredCategories: Array<'breakfast' | 'main' | 'snack' | 'dessert' | 'beverage'> = [];
   let spicyPreference: 'spicy' | 'mild' | undefined;
@@ -181,12 +199,25 @@ export function extractActiveConstraints(
       dietOverride = 'eggetarian';
     }
 
+    const totalBudgetMatch =
+      /\b(?:my\s+)?total\s+budget\s+(?:is|of|to)\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,6})\b/i.exec(
+        lower,
+      ) ??
+      /\b(?:increase|set|update|change)\s+(?:my\s+)?total\s+budget\s+to\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,6})\b/i.exec(
+        lower,
+      );
+    if (totalBudgetMatch?.[1]) {
+      const tb = Number(totalBudgetMatch[1]);
+      if (tb >= 50 && tb <= 100_000) totalOrderBudgetInr = tb;
+    }
+
     const budgetMatch =
       /(?:under|below|within|less than|budget(?:\s+to|\s+of)?|to)\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,5})/i.exec(
         lower,
       ) ?? /(\d{2,5})\s*(?:₹|rs\.?|rupees?)\s*(?:ke andar|under|below|max)/i.exec(lower);
     if (
       budgetMatch?.[1] &&
+      !totalBudgetMatch &&
       /(?:under|below|within|less than|budget|₹|rs|rupee|ke andar)/.test(lower)
     ) {
       const val = Number(budgetMatch[1]);
@@ -209,6 +240,7 @@ export function extractActiveConstraints(
 
   return {
     ...(maxBudgetInr !== undefined ? { maxBudgetInr } : {}),
+    ...(totalOrderBudgetInr !== undefined ? { totalOrderBudgetInr } : {}),
     ...(maxEtaMinutes !== undefined ? { maxEtaMinutes } : {}),
     requiredCategories,
     ...(spicyPreference ? { spicyPreference } : {}),

@@ -247,7 +247,7 @@ stateDiagram-v2
   error --> [*]
 ```
 
-The microphone is strictly paused while Genie thinks, executes tools, or speaks so it never transcribes its own output. Before asking for `"yes"` on a pending preview, `buildSpokenApprovalPreview()` reads every item, quantity, restaurant, total, and ETA aloud. Edits or questions during a pending preview route back to Genie instead of cancelling the order.
+The microphone is strictly paused while Genie thinks, executes tools, or speaks so it never transcribes its own output. A time-aware local greeting plays strictly once per new session (`greetedSessionRef`). Spoken discovery summaries cover at most 2 options in card order (`buildConciseSpokenDiscoverySummary()`). Before asking for `"yes"` on a pending preview, `buildSpokenApprovalPreview()` reads every item, quantity, restaurant, total, and ETA aloud. Edits or questions during a pending preview route back to Genie instead of cancelling the order.
 
 ---
 

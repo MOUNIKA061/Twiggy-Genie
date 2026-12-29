@@ -63,3 +63,35 @@ export const discoveryRestaurantListCache = new BoundedTtlCache<unknown>(60_000,
 export function invalidateUserProfileCache(userId: string): void {
   profileCache.delete(`profile:${userId}`);
 }
+
+/**
+ * Clears public read-only discovery caches immediately when catalogue prices,
+ * availability, or restaurant metadata change.
+ */
+export function invalidateCatalogCaches(): void {
+  discoveryMenuCache.clear();
+  discoveryRestaurantListCache.clear();
+}
+
+/**
+ * Coalesces identical concurrent read-only public catalogue requests so parallel
+ * discovery calls never trigger duplicate DB queries (never used for private user state).
+ */
+const inFlightPublicRequests = new Map<string, Promise<unknown>>();
+
+export async function withInFlightPublicDedup<T>(
+  key: string,
+  loader: () => Promise<T>,
+): Promise<T> {
+  const existing = inFlightPublicRequests.get(key);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+  const promise = loader().finally(() => {
+    if (inFlightPublicRequests.get(key) === promise) {
+      inFlightPublicRequests.delete(key);
+    }
+  });
+  inFlightPublicRequests.set(key, promise);
+  return promise;
+}

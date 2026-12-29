@@ -21,11 +21,11 @@ import {
 } from '../repositories/catalog.repository.js';
 import { findProfileByUserId } from '../repositories/profile.repository.js';
 import {
-  addCartItem,
   clearCart,
   getCart,
   removeCartItem,
   updateCartItemQty,
+  addCartItem,
 } from '../services/cart.service.js';
 import { getRestaurantMenu, searchRestaurants } from '../services/catalog.service.js';
 import {
@@ -41,11 +41,15 @@ import {
   isCasualSmallTalk,
   isClearCartIntent,
   isConversationRecallQuery,
+  isFinishOrderingIntent,
   parseNamedOrderRestaurant,
+  parseRecommendationSelectionIntent,
+  suggestMealPairing,
 } from './intentRouter.js';
 import { loadActivePendingApproval } from './approvalController.js';
 import {
   buildBoundedModelHistory,
+  computeRemainingOrderBudgetInr,
   extractActiveConstraints,
   extractLastRecommendations,
   extractLatestConfirmationId,
@@ -610,7 +614,7 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
     if (cartBefore.items.length === 0) {
       toolOk = false;
-      replyText = 'Your cart is currently empty, so there is no item quantity to update.';
+      replyText = 'Your cart is empty right now — what would you like to add?';
     } else {
       const target = qtyIntent.explicitDishId
         ? cartBefore.items.find((i) => i.dish_id === qtyIntent.explicitDishId)
@@ -620,8 +624,8 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
       if (!target) {
         toolOk = false;
-        const names = cartBefore.items.map((i) => `${i.name} (${i.dish_id})`).join(', ');
-        replyText = `You have multiple items in your cart (${names}). Which one should I update?`;
+        const names = cartBefore.items.map((i) => i.name).join(' or ');
+        replyText = `You have multiple items in your cart — would you like to update ${names}?`;
       } else {
         const nextQty =
           qtyIntent.mode === 'set'
@@ -1356,10 +1360,16 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
   // - Cart fetched ONLY when not a pure discovery turn.
   // - Orders fetched ONLY for order/history/personalization turns.
   const ctxStart = performance.now();
+  const looksLikeDirectSelection = parseRecommendationSelectionIntent(userMessage) !== null;
+  const looksLikeFinishOrdering = isFinishOrderingIntent(userMessage);
   const shouldLoadOrders = toolScope === 'order' || needsPreferenceMemory;
-  const shouldLoadCart = toolScope === 'full' || toolScope === 'cart';
-  const shouldLoadProfile = toolScope !== 'order';
-  const [detail, profile, activeCart, recentOrders] = await Promise.all([
+  const shouldLoadCart =
+    (!looksLikeDirectSelection && (toolScope === 'full' || toolScope === 'cart')) ||
+    looksLikeFinishOrdering ||
+    /\btotal\s+budget\b/i.test(userMessage) ||
+    /\bremaining\s+budget\b/i.test(userMessage);
+  const shouldLoadProfile = toolScope !== 'order' && !looksLikeDirectSelection;
+  const [detail, profile, initialActiveCart, recentOrders] = await Promise.all([
     getOwnedConversation(adminClient, userId, conversation.id),
     shouldLoadProfile ? findProfileByUserId(adminClient, userId) : Promise.resolve(null),
     shouldLoadCart ? getCart(adminClient, userId, nowFn()) : Promise.resolve(null),
@@ -1367,6 +1377,12 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       ? listOrders(adminClient, userId, nowFn(), lifecycleOpts)
       : Promise.resolve([]),
   ]);
+  const preliminaryConstraints = extractActiveConstraints(detail.messages, userMessage);
+  const activeCart =
+    initialActiveCart ??
+    (preliminaryConstraints.totalOrderBudgetInr !== undefined
+      ? await getCart(adminClient, userId, nowFn())
+      : null);
 
   // Strict backend deduplication: never reprocess an identical client turn_id.
   if (isDuplicateTurnId(detail.messages, options.turnId)) {
@@ -1474,9 +1490,10 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     return;
   }
 
-  // 5) Soft-preference conflict handling (conversation-scoped exceptions only; never modifies profile or authorizes checkout).
+  // 5) Soft-preference conflict handling (same-response warning + compatible dishes; never edits profile or authorizes checkout).
   let effectiveUserMessage = userMessage;
   let extraAssistantMetadata: Record<string, unknown> = {};
+  let sameTurnPreferenceAlert: string | null = null;
   const acknowledgedTopics = extractAcknowledgedConflictTopics(detail.messages);
   const pendingConflict = extractPendingPreferenceConflict(detail.messages);
   if (pendingConflict) {
@@ -1496,13 +1513,317 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
   } else {
     const conflict = detectSoftPreferenceConflict(profile, userMessage, acknowledgedTopics);
     if (conflict) {
-      await emitLocalGovernanceReply(conflict.prompt, 'deterministic-preference-conflict', {
+      sameTurnPreferenceAlert = conflict.prompt;
+      emit({ type: 'preference_alert', topic: conflict.topic, message: conflict.prompt });
+      extraAssistantMetadata = {
         pending_preference_conflict: {
           topic: conflict.topic,
           original_request: userMessage,
+          prompt: conflict.prompt,
         },
+      };
+    }
+  }
+
+  // 6) Direct recommendation selection fast path ("first one", "second one", "the cheaper one", "dusra wala add karo").
+  // Executes strictly through the authenticated user-scoped /mcp add_to_cart contract so safety,
+  // ownership, availability, and schema validation are never bypassed.
+  const selectionIntent = parseRecommendationSelectionIntent(userMessage);
+  const lastRecsForSelection = extractLastRecommendations(detail.messages);
+  if (selectionIntent && lastRecsForSelection.length > 0 && !sameTurnPreferenceAlert) {
+    const picked =
+      selectionIntent.mode === 'rank'
+        ? (lastRecsForSelection.find((r) => r.rank === selectionIntent.rank) ??
+          lastRecsForSelection[selectionIntent.rank - 1])
+        : selectionIntent.mode === 'cheaper'
+          ? [...lastRecsForSelection].sort((a, b) => a.price_inr - b.price_inr)[0]
+          : selectionIntent.mode === 'faster'
+            ? [...lastRecsForSelection].sort(
+                (a, b) => (a.estimated_eta_minutes ?? 999) - (b.estimated_eta_minutes ?? 999),
+              )[0]
+            : [...lastRecsForSelection].sort((a, b) => b.rating - a.rating)[0];
+
+    if (picked) {
+      const callId = randomUUID();
+      const t0 = performance.now();
+      emit({ type: 'progress', message: 'Updating your cart…' });
+      emit({
+        type: 'tool_start',
+        callId,
+        toolName: 'add_to_cart',
+        label: 'Adding item to cart',
+        args: { dish_id: picked.dish_id, quantity: 1 },
       });
+      let selectionMcpSession: GenieMcpSession | null = null;
+      try {
+        selectionMcpSession = options.createMcpSession
+          ? await options.createMcpSession()
+          : await createGenieMcpSession({
+              env,
+              adminClient,
+              userId,
+              ...(options.mcpEndpointUrl ? { mcpEndpointUrl: options.mcpEndpointUrl } : {}),
+              now: nowFn(),
+            });
+        const mcpRes = await selectionMcpSession.callTool('add_to_cart', {
+          dish_id: picked.dish_id,
+          quantity: 1,
+        });
+        if (mcpRes.isError) {
+          throw new Error(
+            typeof mcpRes.structuredContent.message === 'string'
+              ? mcpRes.structuredContent.message
+              : mcpRes.text || 'Could not add that item to your cart.',
+          );
+        }
+        const updatedCart = await getCart(adminClient, userId, nowFn());
+        emit({ type: 'cart_updated', cart: updatedCart });
+        const toolDur = Math.round((performance.now() - t0) * 100) / 100;
+        emit({
+          type: 'tool_result',
+          callId,
+          toolName: 'add_to_cart',
+          label: 'Adding item to cart',
+          ok: true,
+          durationMs: toolDur,
+          summary: `Added ${picked.dish_name}. Cart total: ₹${updatedCart.total_inr}.`,
+        });
+        // If user explicitly selected a dish right after a soft-preference warning, record a
+        // scoped ONE-TIME exception bound strictly to topic + dish + user + conversation
+        // (never mutates saved profile and never authorizes checkout).
+        let exceptionMetadata: Record<string, unknown> = {};
+        let exceptionNote = '';
+        if (pendingConflict) {
+          acknowledgedTopics.add(pendingConflict.topic);
+          exceptionMetadata = {
+            acknowledged_preference_exceptions: [...acknowledgedTopics],
+            scoped_preference_exceptions: [
+              {
+                topic: pendingConflict.topic,
+                dish_id: picked.dish_id,
+                user_id: userId,
+                conversation_id: conversation.id,
+                created_at: nowFn().toISOString(),
+              },
+            ],
+          };
+          exceptionNote = ' (one-time exception noted; your saved profile is unchanged)';
+        }
+        const activeC = extractActiveConstraints(detail.messages, userMessage);
+        const remBudget = computeRemainingOrderBudgetInr(
+          activeC.totalOrderBudgetInr,
+          updatedCart.total_paise,
+        );
+        const pairing = suggestMealPairing(picked.dish_name);
+        const multiRestNote =
+          updatedCart.is_multi_restaurant &&
+          updatedCart.restaurant_groups &&
+          updatedCart.restaurant_groups.length > 1
+            ? ` across ${updatedCart.restaurant_groups.length} restaurants`
+            : '';
+        const budgetNote =
+          remBudget !== null
+            ? ` (₹${remBudget} remaining in your order budget after applicable charges)`
+            : '';
+        const followUp =
+          pairing && updatedCart.item_count === 1
+            ? ` Would you like ${pairing} with that, or is that everything?`
+            : ' Would you like anything else?';
+        const replyText = `Added **${picked.dish_name}** for **₹${picked.price_inr}**${exceptionNote}. Your cart total is **₹${updatedCart.total_inr}**${multiRestNote}${budgetNote}.${followUp}`;
+        await persistUserPromise;
+        emit({ type: 'text_delta', delta: replyText });
+        const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+        const metrics: GenieTurnMetrics = {
+          ttft_ms: totalMs,
+          total_ms: totalMs,
+          model_duration_ms: 0,
+          tool_duration_ms: toolDur,
+          tool_call_count: 1,
+          step_count: 0,
+          input_tokens: 0,
+          output_tokens: 0,
+          estimated_cost_usd: 0,
+          provider: 'fast_path',
+          fallback_used: false,
+          model: 'deterministic-selection-add-mcp',
+          pricing_note:
+            'Zero-LLM recommendation selection routed through authenticated /mcp add_to_cart.',
+        };
+        const saved = await appendConversationMessage(
+          adminClient,
+          userId,
+          conversation.id,
+          { role: 'assistant', content: replyText, metadata: { ...exceptionMetadata, metrics } },
+          nowFn(),
+        );
+        emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not add that item to your cart.';
+        const toolDur = Math.round((performance.now() - t0) * 100) / 100;
+        emit({
+          type: 'tool_result',
+          callId,
+          toolName: 'add_to_cart',
+          label: 'Adding item to cart',
+          ok: false,
+          durationMs: toolDur,
+          summary: msg,
+        });
+        await emitLocalGovernanceReply(msg, 'deterministic-selection-blocked');
+        return;
+      } finally {
+        if (selectionMcpSession) {
+          await selectionMcpSession.close();
+        }
+      }
+    }
+  }
+
+  // 7) Finish-ordering preview fast path ("that's all", "bas itna hi", "proceed").
+  // Executes strictly through the authenticated user-scoped /mcp preview_order contract.
+  if (isFinishOrderingIntent(userMessage) && !pendingConflict && !sameTurnPreferenceAlert) {
+    const cartForPreview = activeCart ?? (await getCart(adminClient, userId, nowFn()));
+    if (cartForPreview.items.length === 0) {
+      await emitLocalGovernanceReply(
+        'Your cart is currently empty. Tell me what you would like to order first!',
+        'deterministic-empty-preview',
+      );
       return;
+    }
+    const callId = randomUUID();
+    const t0 = performance.now();
+    emit({ type: 'progress', message: 'Preparing your order preview…' });
+    emit({
+      type: 'tool_start',
+      callId,
+      toolName: 'preview_order',
+      label: 'Preparing order preview',
+      args: {},
+    });
+    let previewMcpSession: GenieMcpSession | null = null;
+    try {
+      const activeC = extractActiveConstraints(detail.messages, userMessage);
+      previewMcpSession = options.createMcpSession
+        ? await options.createMcpSession()
+        : await createGenieMcpSession({
+            env,
+            adminClient,
+            userId,
+            ...(options.mcpEndpointUrl ? { mcpEndpointUrl: options.mcpEndpointUrl } : {}),
+            now: nowFn(),
+          });
+      const mcpRes = await previewMcpSession.callTool(
+        'preview_order',
+        activeC.totalOrderBudgetInr ? { max_budget_inr: activeC.totalOrderBudgetInr } : {},
+      );
+      if (mcpRes.isError) {
+        throw new Error(
+          typeof mcpRes.structuredContent.message === 'string'
+            ? mcpRes.structuredContent.message
+            : mcpRes.text || 'Could not prepare your order preview.',
+        );
+      }
+      const sc = mcpRes.structuredContent;
+      const rest = (sc.restaurant ?? {}) as { id?: string; name?: string };
+      const rawItems = Array.isArray(sc.items)
+        ? (sc.items as Array<{
+            dish_id: string;
+            name: string;
+            quantity: number;
+            unit_price_inr: number;
+            line_total_inr: number;
+          }>)
+        : [];
+      const requiresHv = Boolean(sc.requires_high_value_approval);
+      const hvApproved = Boolean(sc.high_value_approved);
+      const approval = {
+        confirmation_id: String(sc.confirmation_id ?? ''),
+        conversation_id: conversation.id,
+        cart_id: String(sc.cart_id ?? ''),
+        cart_version: Number(sc.cart_version ?? 1),
+        restaurant_id: String(rest.id ?? ''),
+        restaurant_name: String(rest.name ?? 'Multiple restaurants'),
+        items: rawItems,
+        subtotal_inr: Number(sc.subtotal_inr ?? 0),
+        delivery_fee_inr: Number(sc.delivery_fee_inr ?? 0),
+        total_inr: Number(sc.total_inr ?? 0),
+        estimated_delivery_minutes: Number(sc.estimated_delivery_minutes ?? 30),
+        delivery_address: typeof sc.delivery_address === 'string' ? sc.delivery_address : null,
+        expires_at: String(sc.expires_at ?? nowFn().toISOString()),
+        requires_high_value_approval: requiresHv,
+        high_value_approved: hvApproved,
+        high_value_threshold_inr: Number(
+          sc.high_value_threshold_inr ?? env.HIGH_VALUE_ORDER_THRESHOLD,
+        ),
+        warnings: Array.isArray(sc.warnings) ? (sc.warnings as string[]) : [],
+        state: (requiresHv && !hvApproved
+          ? 'HIGH_VALUE_APPROVAL_REQUIRED'
+          : 'AWAITING_APPROVAL') as 'HIGH_VALUE_APPROVAL_REQUIRED' | 'AWAITING_APPROVAL',
+      };
+      const toolDur = Math.round((performance.now() - t0) * 100) / 100;
+      emit({ type: 'approval_required', preview: approval });
+      emit({
+        type: 'tool_result',
+        callId,
+        toolName: 'preview_order',
+        label: 'Preparing order preview',
+        ok: true,
+        durationMs: toolDur,
+        summary: `Preview ready (₹${approval.total_inr}). Waiting for your approval.`,
+      });
+      const itemSummary = approval.items.map((i) => `${i.quantity} × ${i.name}`).join(', ');
+      const replyText = approval.requires_high_value_approval
+        ? `Your order preview is **${itemSummary}** from **${approval.restaurant_name}** for **₹${approval.total_inr}** (~${approval.estimated_delivery_minutes}m ETA). Because this is above ₹${approval.high_value_threshold_inr}, please complete the high-value approval step on screen first.`
+        : `Your order preview is **${itemSummary}** from **${approval.restaurant_name}** for **₹${approval.total_inr}** (~${approval.estimated_delivery_minutes}m ETA). Shall I place the order?`;
+      await persistUserPromise;
+      emit({ type: 'text_delta', delta: replyText });
+      const totalMs = Math.round((performance.now() - turnStart) * 100) / 100;
+      const metrics: GenieTurnMetrics = {
+        ttft_ms: totalMs,
+        total_ms: totalMs,
+        model_duration_ms: 0,
+        tool_duration_ms: toolDur,
+        tool_call_count: 1,
+        step_count: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        estimated_cost_usd: 0,
+        provider: 'fast_path',
+        fallback_used: false,
+        model: 'deterministic-order-preview-mcp',
+        pricing_note: 'Zero-LLM checkout preview routed through authenticated /mcp preview_order.',
+      };
+      const saved = await appendConversationMessage(
+        adminClient,
+        userId,
+        conversation.id,
+        {
+          role: 'assistant',
+          content: replyText,
+          metadata: { confirmation_id: approval.confirmation_id, metrics },
+        },
+        nowFn(),
+      );
+      emit({ type: 'done', conversationId: conversation.id, messageId: saved.id, metrics });
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not prepare your order preview.';
+      emit({
+        type: 'tool_result',
+        callId,
+        toolName: 'preview_order',
+        label: 'Preparing order preview',
+        ok: false,
+        durationMs: Math.round((performance.now() - t0) * 100) / 100,
+        summary: msg,
+      });
+      await emitLocalGovernanceReply(msg, 'deterministic-preview-blocked');
+      return;
+    } finally {
+      if (previewMcpSession) {
+        await previewMcpSession.close();
+      }
     }
   }
 
@@ -1569,8 +1890,11 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
     ? formatPreferenceMemorySummary(preferenceMemory)
     : undefined;
 
+  const effectiveProfileForLlm =
+    profile ?? (toolScope !== 'order' ? await findProfileByUserId(adminClient, userId) : null);
+
   const systemPrompt = buildGenieSystemPrompt({
-    profile,
+    profile: effectiveProfileForLlm,
     activeCartSummary,
     recentOrdersSummary: shouldLoadOrders
       ? formatRecentOrdersSummary(recentOrders)
@@ -1627,9 +1951,10 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
       emit,
       state: toolState,
       now: nowFn,
-      profile,
+      profile: effectiveProfileForLlm,
       toolScope,
       activeConstraints,
+      activeCart,
       requestedCuisine: inferExplicitCuisine(effectiveUserMessage),
       ...(requestedRestaurant ? { requestedRestaurant } : {}),
       lifecycleOptions: lifecycleOpts,
@@ -1637,6 +1962,10 @@ export async function runGenieTurn(options: RunGenieTurnOptions): Promise<void> 
 
     let succeeded = false;
     let assistantText = '';
+    if (sameTurnPreferenceAlert) {
+      assistantText = `${sameTurnPreferenceAlert}\n\n`;
+      emit({ type: 'text_delta', delta: assistantText });
+    }
     let ttftMs: number | null = null;
     let stepCount = 0;
     let inputTokens: number | null = null;

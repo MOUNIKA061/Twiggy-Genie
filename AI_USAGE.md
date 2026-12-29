@@ -301,3 +301,19 @@ Codex inspected the source and deployment-facing contracts, added focused regres
 
 - The after-hours 25-intent live evaluation on `4cba4f2` recorded `13/25` expected outcomes (`10` no-match cases requiring review, `2` empty-cart quantity clarifications); preserved honestly in `README.md` and `docs/EVALUATION_REPORT.md`.
 - Physical mobile voice acceptance, real inbox email click-through, and third-party MCP GUI clients remain manual checks.
+
+## Intelligent Voice-First Two-Choice Refinement (`feat/genie-intelligent-voice-experience`, Uncommitted)
+
+### Task Performed
+
+- Upgraded `buildLocalVoiceWelcome()` and `useVoiceSession.ts` (`greetedSessionRef`) to play time-aware local greetings strictly once per new session with zero LLM calls; updated `buildConciseSpokenDiscoverySummary()` and `GenieLiveExperience.tsx` to present up to 2 options in exact card order.
+- Added `TWO_CHOICE_RANKING_WEIGHTS` (`35/20/15/10/10/5/5`), `computeTwoChoiceScore()`, and `selectTwoChoiceRecommendations()` in `apps/server/src/genie/discovery.ts` (wired through `toolAdapter.ts` and `systemPrompt.ts`), retaining `DEFAULT_RANKING_WEIGHTS` for Phase 8 regression compatibility.
+- Updated soft-preference conflict handling (`agent.ts`) to emit the friendly warning together with compatible recommendations in the same response without mutating `profiles.preferences` or authorizing checkout.
+- Added zero-LLM continuous-loop fast paths (`parseRecommendationSelectionIntent()`, `isFinishOrderingIntent()`, `parseTotalOrderBudgetInr()`, `suggestMealPairing()`) and exact integer-paise `computeRemainingOrderBudgetInr()` tracking in `conversationState.ts`, plus clearer empty/ambiguous `"make it two"` clarifications without raw dish IDs.
+- Added `apps/server/tests/unit/genie-two-choice.test.ts` and `apps/server/tests/integration/genie-continuous-loop.test.ts`, and updated `apps/web/tests/voice.test.ts`. Local verification passed `42/42` test files (`213/213` tests), `lint`, `typecheck`, `db:seed:validate`, and production `build`.
+- Audit follow-up fixes: routed `add_to_cart` / `preview_order` selection and finish-ordering fast paths through authenticated ephemeral `/mcp` sessions (tokens revoked in `finally`); switched remaining-budget math to complete payable `total_paise` (including fees/discounts) and wired it into discovery; added structured `preference_alert` SSE + visual banners + spoken summary parity + dish/user/conversation-scoped one-time exceptions; expanded parallel cross-restaurant discovery comparison up to 6 restaurants with `withInFlightPublicDedup()`; fixed a real WCAG contrast bug in `DishCard.tsx` (`bg-brand-50/30` → solid `bg-brand-50`) caught in headless Chromium screenshots; added `genie-scenarios-a-to-g.test.ts` (all 7 scenarios A–G), `genie-memory-survival.test.ts` (10 memory conditions), `genie-behaviour-matrix.test.ts`, and `scripts/bench-genie-local.ts`.
+
+### Known Limitations
+
+- Live LLM evaluations (`13/25` after-hours on `4cba4f2`), production checks (`11/11` on `c1dab69`), and GitHub Actions workflows were **not** re-run on this uncommitted branch.
+- Physical Android Chrome / iPhone Safari microphone and speaker testing remains pending.

@@ -284,13 +284,16 @@ export async function getRestaurantMenu(
   query: MenuQuery,
   userContext: UserLocationAndSafety = {},
   now: Date = new Date(),
+  preloadedRestaurant?: RestaurantDbRow,
 ): Promise<{ restaurant: RestaurantDto; dishes: DishDto[] }> {
   setTimingOperation('get_menu');
-  // Fetch restaurant and dishes in parallel (cuts menu latency ~50%: 2 round trips -> 1).
-  const [restaurantRow, allDishes] = await Promise.all([
-    findRestaurantById(client, restaurantId),
-    listDishesByRestaurant(client, restaurantId),
-  ]);
+  // Fetch restaurant (unless already loaded by caller in the same turn) and dishes in parallel.
+  const [restaurantRow, allDishes] = preloadedRestaurant
+    ? [preloadedRestaurant, await listDishesByRestaurant(client, restaurantId)]
+    : await Promise.all([
+        findRestaurantById(client, restaurantId),
+        listDishesByRestaurant(client, restaurantId),
+      ]);
   if (!restaurantRow) {
     throw new AppError({
       statusCode: 404,

@@ -83,11 +83,20 @@ function latestRecommendations(messages: GenieChatItem[]) {
       (a, b) =>
         Number(Boolean(b.is_best_pick)) - Number(Boolean(a.is_best_pick)) || a.rank - b.rank,
     )
-    .slice(0, 3);
+    .slice(0, 2);
 }
 
 function latestOrders(messages: GenieChatItem[]): OrderDto[] {
   return [...messages].reverse().find((message) => (message.orders?.length ?? 0) > 0)?.orders ?? [];
+}
+
+function latestPreferenceAlert(messages: GenieChatItem[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (!m || m.role !== 'assistant') continue;
+    return m.preferenceAlert ?? null;
+  }
+  return null;
 }
 
 export function GenieLiveExperience({
@@ -135,6 +144,7 @@ export function GenieLiveExperience({
   const diagnosticsEnabled = isVoiceDiagnosticsEnabled();
   const firstName = profile?.display_name?.trim().split(/\s+/)[0] ?? 'there';
   const recommendations = latestRecommendations(messages);
+  const preferenceAlert = latestPreferenceAlert(messages);
   const orders = latestOrders(messages);
   const canInterrupt =
     state === 'welcoming' || state === 'speaking' || state === 'thinking' || state === 'executing';
@@ -377,6 +387,18 @@ export function GenieLiveExperience({
                   isSubmitting={isApproving}
                   onAction={onApprovalAction}
                 />
+              </div>
+            ) : null}
+
+            {preferenceAlert ? (
+              <div
+                className="mt-6 w-full max-w-3xl rounded-2xl border border-amber-300/40 bg-amber-400/15 px-4 py-3 text-left text-sm text-amber-50"
+                role="alert"
+              >
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-200">
+                  Preference alert
+                </p>
+                <p className="mt-1 leading-relaxed">{preferenceAlert}</p>
               </div>
             ) : null}
 

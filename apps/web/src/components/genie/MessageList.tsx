@@ -141,6 +141,16 @@ export function MessageList({
               <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
             )}
 
+            {msg.role === 'assistant' && msg.preferenceAlert ? (
+              <div
+                className="mb-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+                role="alert"
+              >
+                <span className="font-semibold text-amber-800">Preference alert:</span>{' '}
+                {msg.preferenceAlert}
+              </div>
+            ) : null}
+
             {msg.role === 'assistant' && msg.recommendations && msg.recommendations.length > 0 ? (
               <RecommendationList
                 items={msg.recommendations}

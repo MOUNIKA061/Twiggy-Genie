@@ -50,7 +50,9 @@ function GeniePageContent({ routeChatId }: { routeChatId?: string | undefined })
   const sentPromptRef = useRef<string | null>(null);
   const queuedPrompt = searchParams.get('prompt')?.trim() ?? '';
   const hasRestoredConversation = Boolean(routeChatId) || genie.messages.length > 0;
-  const localWelcome = buildLocalVoiceWelcome(profile?.display_name);
+  const localWelcome = buildLocalVoiceWelcome(profile?.display_name, {
+    returning: hasRestoredConversation,
+  });
   const hasCartItems = (cartState.cart?.item_count ?? 0) > 0;
   const showDesktopCart = hasCartItems || cartExpanded || Boolean(genie.pendingApproval);
 

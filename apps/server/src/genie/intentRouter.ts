@@ -105,6 +105,92 @@ export function buildLocalRecallReply(
   return `Earlier in this conversation I recommended: ${lines.join('; ')}.`;
 }
 
+export type RecommendationSelectionKind =
+  | { mode: 'rank'; rank: 1 | 2 }
+  | { mode: 'cheaper' }
+  | { mode: 'faster' }
+  | { mode: 'highest_rated' };
+
+/**
+ * Resolves explicit natural-language selections referencing the latest
+ * two-choice recommendation cards (English & Hinglish) without an LLM call.
+ */
+export function parseRecommendationSelectionIntent(
+  message: string,
+): RecommendationSelectionKind | null {
+  const m = message.trim().toLowerCase();
+  if (
+    /^(?:please\s+)?(?:add\s+|select\s+|pick\s+|choose\s+|i(?:'ll|\s+will)\s+take\s+|get\s+)?(?:the\s+)?(?:first|1st)(?:\s+one|\s+option|\s+dish)?(?:\s+to\s+my\s+cart|\s+please)?[.!]*$/.test(
+      m,
+    ) ||
+    /^(?:pehla|first)\s+wala(?:\s+add\s+karo|\s+de\s+do)?[.!]*$/.test(m) ||
+    /^(?:add\s+that|add\s+it|take\s+that\s+one)[.!]*$/.test(m)
+  ) {
+    return { mode: 'rank', rank: 1 };
+  }
+  if (
+    /^(?:please\s+)?(?:add\s+|select\s+|pick\s+|choose\s+|i(?:'ll|\s+will)\s+take\s+|get\s+)?(?:the\s+)?(?:second|2nd)(?:\s+one|\s+option|\s+dish)?(?:\s+to\s+my\s+cart|\s+please)?[.!]*$/.test(
+      m,
+    ) ||
+    /^(?:dusra|doosra|second)\s+wala(?:\s+add\s+karo|\s+de\s+do)?[.!]*$/.test(m)
+  ) {
+    return { mode: 'rank', rank: 2 };
+  }
+  if (/^(?:the\s+)?(?:cheaper|cheapest|lower\s+price)(?:\s+one|\s+option)?[.!]*$/.test(m)) {
+    return { mode: 'cheaper' };
+  }
+  if (/^(?:the\s+)?(?:faster|fastest|quicker)(?:\s+one|\s+option)?[.!]*$/.test(m)) {
+    return { mode: 'faster' };
+  }
+  if (
+    /^(?:the\s+)?(?:one\s+with\s+the\s+better\s+rating|better\s+rated|highest\s+rated)(?:\s+one|\s+option)?[.!]*$/.test(
+      m,
+    )
+  ) {
+    return { mode: 'highest_rated' };
+  }
+  return null;
+}
+
+/**
+ * Detects when the customer signals they are finished adding items and want
+ * an order preview before giving final checkout confirmation.
+ */
+export function isFinishOrderingIntent(message: string): boolean {
+  const m = message.trim().toLowerCase();
+  return /^(?:that(?:'s|\s+is)\s+(?:all|it|enough)|i(?:'m|\s+am)\s+done|done\s+ordering|proceed|proceed\s+to\s+checkout|checkout(?:\s+now)?|bas\s+itna\s+hi|ho\s+gaya|preview\s+(?:my\s+)?order)[.!]*$/.test(
+    m,
+  );
+}
+
+/**
+ * Distinguishes an explicit TOTAL-ORDER budget ("my total budget is ₹500",
+ * "increase my total budget to ₹700") from an item-level budget ("biryani under ₹300").
+ */
+export function parseTotalOrderBudgetInr(message: string): number | null {
+  const m = message.trim().toLowerCase();
+  const match =
+    /\b(?:my\s+)?total\s+budget\s+(?:is|of|to)\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,6})\b/.exec(m) ??
+    /\b(?:increase|set|update|change)\s+(?:my\s+)?total\s+budget\s+to\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,6})\b/.exec(
+      m,
+    );
+  if (!match?.[1]) return null;
+  const val = Number(match[1]);
+  return Number.isInteger(val) && val >= 50 && val <= 100_000 ? val : null;
+}
+
+/**
+ * Contextual meal-completion suggestion paired with a recently added dish (soft, never auto-added).
+ */
+export function suggestMealPairing(dishName: string): string | null {
+  const lower = dishName.toLowerCase();
+  if (/\b(biryani|pulao|fried\s+rice)\b/.test(lower)) return 'a cold drink';
+  if (/\b(pizza|pasta)\b/.test(lower)) return 'a beverage or side';
+  if (/\b(dosa|idli|upma|vada|paratha)\b/.test(lower)) return 'coffee or tea';
+  if (/\b(coffee|chai|tea)\b/.test(lower)) return 'a light snack';
+  return null;
+}
+
 /**
  * Formats a concise truthful acknowledgement for voice UX (no LLM call, never claims success).
  */

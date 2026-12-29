@@ -70,7 +70,7 @@ export function HomePage() {
         <div className="relative max-w-2xl">
           <p className="text-sm font-semibold text-brand-200">{greeting}</p>
           <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
-            What are you craving today?
+            Good food, chosen with care.
           </h1>
           <p className="mt-4 max-w-xl text-base leading-relaxed text-stone-200">
             {timeSuggestion()} Browse real nearby menus or ask Genie to narrow them by taste, budget

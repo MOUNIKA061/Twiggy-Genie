@@ -59,6 +59,11 @@ export type GenieStreamEvent =
       items: GenieRecommendationItem[];
       note?: string;
     }
+  | {
+      type: 'preference_alert';
+      topic: string;
+      message: string;
+    }
   | { type: 'cart_updated'; cart: CartDto }
   | { type: 'approval_required'; preview: GenieApprovalPreview }
   | { type: 'order_result'; order: OrderDto }

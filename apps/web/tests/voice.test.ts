@@ -11,13 +11,20 @@ import {
 } from '../src/lib/voiceFormat.js';
 
 describe('Phase 7 voice formatting, approval safety & sentence chunking', () => {
-  it('builds the new-session welcome locally without an agent request', () => {
-    expect(buildLocalVoiceWelcome('Mounika Rao')).toBe(
-      'Hey Mounika! Good to have you here. What are you craving today?',
+  it('builds time-aware local greetings without invoking an LLM', () => {
+    expect(buildLocalVoiceWelcome('Mounika Rao', { now: new Date('2026-12-28T09:00:00') })).toBe(
+      'Good morning, Mounika! How can I help you today?',
     );
-    expect(buildLocalVoiceWelcome(null)).toBe(
-      'Hey! Good to have you here. What are you craving today?',
+    expect(buildLocalVoiceWelcome('Mounika Rao', { now: new Date('2026-12-28T14:00:00') })).toBe(
+      'Good afternoon, Mounika! What would you like to order?',
     );
+    expect(buildLocalVoiceWelcome('Mounika Rao', { now: new Date('2026-12-28T19:00:00') })).toBe(
+      'Good evening, Mounika! How can I help you?',
+    );
+    expect(buildLocalVoiceWelcome('Mounika Rao', { returning: true })).toBe(
+      'Welcome back, Mounika! Shall we continue?',
+    );
+    expect(buildLocalVoiceWelcome(null)).toBe('Hi! How can I help you today?');
   });
 
   it('strips Markdown, tables, UUIDs, and technical tokens while keeping factual values exact', () => {
@@ -71,10 +78,9 @@ describe('Phase 7 voice formatting, approval safety & sentence chunking', () => 
       },
     ];
     const spoken = buildConciseSpokenDiscoverySummary(items);
-    expect(spoken).toContain('2 suitable options across 2 restaurants');
     expect(spoken).toContain('Masala Dosa for 220 rupees');
-    expect(spoken).toContain('Idli Meal at 4.9 stars');
-    expect(spoken).toContain('Which would you prefer?');
+    expect(spoken).toContain('Idli Meal for 250 rupees');
+    expect(spoken).toContain('Which one would you like?');
   });
 
   it('enforces strict voice checkout confirmation (rejects ambiguous, negated, and low-confidence speech)', () => {

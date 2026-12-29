@@ -27,6 +27,226 @@ export const DEFAULT_RANKING_WEIGHTS: RankingWeights = {
   mealTime: 0.1,
 };
 
+/**
+ * Two-choice decision ranking weights (sum = 1.0):
+ * Intent/Dish Relevance 35% | Rating 20% | Price/Value 15% | Delivery ETA 10% |
+ * Personal Preferences 10% | Conversation/Past Context 5% | Time-of-day 5%.
+ */
+export interface TwoChoiceRankingWeights {
+  intent: number;
+  rating: number;
+  price: number;
+  speed: number;
+  preferences: number;
+  context: number;
+  mealTime: number;
+}
+
+export const TWO_CHOICE_RANKING_WEIGHTS: TwoChoiceRankingWeights = {
+  intent: 0.35,
+  rating: 0.2,
+  price: 0.15,
+  speed: 0.1,
+  preferences: 0.1,
+  context: 0.05,
+  mealTime: 0.05,
+};
+
+export interface TwoChoiceScoreContext {
+  query?: string | undefined;
+  requestedCategory?: string | null | undefined;
+  minPrice: number;
+  maxPrice: number;
+  minEta: number;
+  maxEta: number;
+  preferredMinSpice?: number | undefined;
+  preferredMaxSpice?: number | undefined;
+  preferredCuisines?: ReadonlyArray<string> | undefined;
+  avoidCuisines?: ReadonlyArray<string> | undefined;
+  pastDishNames?: ReadonlySet<string> | undefined;
+  mealMatch: boolean;
+  weights?: Partial<TwoChoiceRankingWeights> | undefined;
+}
+
+/**
+ * Computes a deterministic normalized score in [0, 100] strictly AFTER hard
+ * eligibility filters pass. Missing metadata degrades neutrally rather than throwing.
+ */
+export function computeTwoChoiceScore(d: CandidateDish, ctx: TwoChoiceScoreContext): number {
+  const w: TwoChoiceRankingWeights = { ...TWO_CHOICE_RANKING_WEIGHTS, ...ctx.weights };
+  const totalW = w.intent + w.rating + w.price + w.speed + w.preferences + w.context + w.mealTime;
+  const normW = totalW > 0 ? totalW : 1;
+
+  const lowerName = d.name.toLowerCase();
+  let intentNorm = 0.65;
+  if (ctx.query) {
+    const q = ctx.query.toLowerCase().trim();
+    if (lowerName === q) intentNorm = 1;
+    else if (lowerName.includes(q)) intentNorm = 0.9;
+    else {
+      const tokens = q.split(/\s+/).filter(Boolean);
+      const hits = tokens.filter((t) => lowerName.includes(t)).length;
+      intentNorm = tokens.length > 0 ? 0.3 + 0.6 * (hits / tokens.length) : 0.6;
+    }
+  } else if (ctx.requestedCategory) {
+    intentNorm = classifyDishMealCategory(d.name) === ctx.requestedCategory ? 0.95 : 0.25;
+  }
+
+  const ratingNorm = Number.isFinite(d.rating) ? Math.max(0, Math.min(1, d.rating / 5)) : 0.5;
+  const priceSpan = Math.max(1, ctx.maxPrice - ctx.minPrice);
+  const priceNorm = ctx.maxPrice > ctx.minPrice ? 1 - (d.price_inr - ctx.minPrice) / priceSpan : 1;
+  const etaSpan = Math.max(1, ctx.maxEta - ctx.minEta);
+  const speedNorm =
+    d.estimated_eta_minutes === null
+      ? 0.4
+      : ctx.maxEta > ctx.minEta
+        ? 1 - (d.estimated_eta_minutes - ctx.minEta) / etaSpan
+        : 1;
+
+  let prefNorm = 0.5;
+  if (ctx.preferredMinSpice !== undefined) {
+    prefNorm = d.spice_level >= ctx.preferredMinSpice ? 0.95 : 0.25;
+  } else if (ctx.preferredMaxSpice !== undefined) {
+    prefNorm = d.spice_level <= ctx.preferredMaxSpice ? 0.95 : 0.3;
+  }
+  if (d.cuisine && ctx.preferredCuisines?.includes(d.cuisine)) {
+    prefNorm = Math.min(1, prefNorm + 0.25);
+  }
+  if (d.cuisine && ctx.avoidCuisines?.includes(d.cuisine)) {
+    prefNorm = Math.max(0, prefNorm - 0.35);
+  }
+
+  const baseName = d.name
+    .replace(/\s*\([^)]*\)\s*/g, '')
+    .trim()
+    .toLowerCase();
+  const contextNorm = ctx.pastDishNames?.has(baseName) ? 1 : 0.45;
+  const mealNorm = ctx.mealMatch ? 1 : 0.35;
+
+  const score =
+    (w.intent * intentNorm +
+      w.rating * ratingNorm +
+      w.price * priceNorm +
+      w.speed * speedNorm +
+      w.preferences * prefNorm +
+      w.context * contextNorm +
+      w.mealTime * mealNorm) /
+    normW;
+  return Math.round(score * 1000) / 10;
+}
+
+function baseDishKey(name: string): string {
+  return name
+    .replace(/\s*\([^)]*\)\s*/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Selects up to TWO genuinely distinct recommendations:
+ * Option 1: Best match.
+ * Option 2: Smart alternative offering at least one meaningful advantage
+ * (Better value, Faster delivery, Higher rated, Matches your preferences, or Similar alternative).
+ * Never forces a second option when only 0 or 1 eligible dish exists.
+ */
+export function selectTwoChoiceRecommendations(
+  rankedItems: ReadonlyArray<GenieRecommendationItem>,
+  options: {
+    preferredMaxSpice?: number | undefined;
+    preferredMinSpice?: number | undefined;
+  } = {},
+): GenieRecommendationItem[] {
+  if (rankedItems.length === 0) return [];
+  const first = rankedItems[0]!;
+  const best: GenieRecommendationItem = {
+    ...first,
+    rank: 1,
+    is_best_pick: true,
+    is_alternative: false,
+    alternative_label: 'Best match',
+  };
+  if (rankedItems.length === 1) return [best];
+
+  const firstKey = baseDishKey(first.dish_name);
+  const pool = rankedItems.slice(1).filter((c) => c.dish_id !== first.dish_id);
+
+  // Prefer a candidate that is NOT an identical dish-name variant at the same restaurant.
+  const distinctPool = pool.filter(
+    (c) => !(c.restaurant_id === first.restaurant_id && baseDishKey(c.dish_name) === firstKey),
+  );
+  const candidates = distinctPool.length > 0 ? distinctPool : pool;
+
+  const pickWithLabel = (
+    c: GenieRecommendationItem | undefined,
+    label: string,
+    detail: string,
+  ): GenieRecommendationItem | null => {
+    if (!c) return null;
+    return {
+      ...c,
+      rank: 2,
+      is_best_pick: false,
+      is_alternative: true,
+      alternative_label: label,
+      reason: `${label}: ${detail} · ₹${c.price_inr} · ${c.rating.toFixed(1)}★${c.estimated_eta_minutes ? ` · ~${c.estimated_eta_minutes}m ETA` : ''}`,
+    };
+  };
+
+  // Meaningful advantage priority: Better value, Faster delivery, Higher rated, Preference match, Similar alternative.
+  const cheaper = candidates
+    .filter((c) => c.price_inr < first.price_inr)
+    .sort((a, b) => a.price_inr - b.price_inr)[0];
+  const faster = candidates
+    .filter(
+      (c) =>
+        c.estimated_eta_minutes !== null &&
+        first.estimated_eta_minutes !== null &&
+        c.estimated_eta_minutes < first.estimated_eta_minutes,
+    )
+    .sort((a, b) => (a.estimated_eta_minutes ?? 999) - (b.estimated_eta_minutes ?? 999))[0];
+  const higherRated = candidates
+    .filter((c) => c.rating > first.rating)
+    .sort((a, b) => b.rating - a.rating)[0];
+  const prefMatch = candidates.find(
+    (c) =>
+      (options.preferredMaxSpice !== undefined &&
+        c.spice_level <= options.preferredMaxSpice &&
+        first.spice_level > options.preferredMaxSpice) ||
+      (options.preferredMinSpice !== undefined &&
+        c.spice_level >= options.preferredMinSpice &&
+        first.spice_level < options.preferredMinSpice),
+  );
+
+  const chosenAlt =
+    pickWithLabel(
+      cheaper,
+      'Better value',
+      cheaper ? `Saves ₹${first.price_inr - cheaper.price_inr}` : '',
+    ) ??
+    pickWithLabel(
+      faster,
+      'Faster delivery',
+      faster && first.estimated_eta_minutes !== null && faster.estimated_eta_minutes !== null
+        ? `~${first.estimated_eta_minutes - faster.estimated_eta_minutes}m sooner`
+        : '',
+    ) ??
+    pickWithLabel(
+      higherRated,
+      'Higher rated',
+      higherRated ? `Rated ${higherRated.rating.toFixed(1)}★` : '',
+    ) ??
+    pickWithLabel(prefMatch, 'Matches your preferences', 'Closer to your spice preference') ??
+    pickWithLabel(
+      candidates[0],
+      'Similar alternative',
+      candidates[0]?.restaurant_id !== first.restaurant_id
+        ? `From ${candidates[0]?.restaurant_name}`
+        : 'Another eligible option',
+    );
+
+  return chosenAlt ? [best, chosenAlt] : [best];
+}
+
 export function resolveAdaptiveWeights(
   sortMode: RecommendationSortMode,
   hasSpicePreference: boolean,

@@ -26,12 +26,12 @@ import {
 import { getRestaurantMenu, searchRestaurants } from '../services/catalog.service.js';
 import { listOrders } from '../services/order.service.js';
 import { isActiveOrderStatus, type OrderLifecycleOptions } from '../simulator/orderLifecycle.js';
-import { discoveryMenuCache } from '../utils/cache.js';
+import { discoveryMenuCache, withInFlightPublicDedup } from '../utils/cache.js';
 import {
   findMultiRestaurantCombos,
   rankDishCandidates,
   sanitizeDishSearchQuery,
-  selectDecisionRecommendations,
+  selectTwoChoiceRecommendations,
   type CandidateDish,
   type RecommendationSortMode,
 } from './discovery.js';
@@ -41,7 +41,10 @@ import {
   type MealContext,
 } from './mealContext.js';
 import type { GenieMcpSession } from './mcpClient.js';
-import type { PersistedUserConstraints } from './conversationState.js';
+import {
+  computeRemainingOrderBudgetInr,
+  type PersistedUserConstraints,
+} from './conversationState.js';
 
 const DIET_STRICTNESS: Record<string, number> = {
   nonveg: 0,
@@ -131,6 +134,8 @@ export interface BuildGenieToolsOptions {
   toolScope?: GenieToolScope;
   /** Explicit constraints from the active user turn/conversation. These outrank model guesses. */
   activeConstraints?: PersistedUserConstraints;
+  /** Already-hydrated active cart used to enforce remaining total-order budget without extra DB queries. */
+  activeCart?: CartDto | null;
   requestedCuisine?: Cuisine | null;
   requestedRestaurant?: { id: string; name: string };
   lifecycleOptions?: OrderLifecycleOptions;
@@ -303,7 +308,7 @@ function buildRecommendationsFromMenu(
     6,
   );
   const pool = ranked.exactMatches.length > 0 ? ranked.exactMatches : ranked.relaxedAlternatives;
-  return selectDecisionRecommendations(pool);
+  return selectTwoChoiceRecommendations(pool);
 }
 
 function shouldIncludeMcpTool(name: string, scope: GenieToolScope): boolean {
@@ -568,7 +573,19 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
           (!options.requestedCuisine && args.cuisine === 'Desserts' ? 'dessert' : undefined) ??
           inferRequestedDishCategory(args.query) ??
           null;
-        const effectiveMaxPrice = activeConstraints?.maxBudgetInr ?? args.max_price;
+        const remainingOrderBudgetInr =
+          options.activeCart && activeConstraints?.totalOrderBudgetInr !== undefined
+            ? computeRemainingOrderBudgetInr(
+                activeConstraints.totalOrderBudgetInr,
+                options.activeCart.total_paise,
+              )
+            : null;
+        const effectiveMaxPrice =
+          activeConstraints?.maxBudgetInr !== undefined
+            ? remainingOrderBudgetInr !== null
+              ? Math.min(activeConstraints.maxBudgetInr, remainingOrderBudgetInr)
+              : activeConstraints.maxBudgetInr
+            : (remainingOrderBudgetInr ?? args.max_price);
         const effectiveMaxEta = activeConstraints?.maxEtaMinutes ?? args.max_eta;
         const effectiveMaxSpice =
           activeConstraints?.spicyPreference === 'mild'
@@ -650,9 +667,9 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
           const targetRestaurants = searchRes.restaurants
             .filter((r) => !options.requestedRestaurant || r.id === options.requestedRestaurant.id)
             .filter((r) => !args.exclude_restaurant_id || r.id !== args.exclude_restaurant_id)
-            .slice(0, requestedCategory === 'dessert' ? 6 : 4);
+            .slice(0, 6);
 
-          // Bounded read-only discovery menu cache (never authoritative at checkout).
+          // Bounded read-only discovery menu cache + in-flight deduplication (never authoritative at checkout).
           const safetyCacheKey = `${effectiveDiet ?? 'none'}:${(profile?.allergens ?? []).slice().sort().join(',')}:${effectiveMaxPrice ?? 'any'}:${effectiveMaxSpice ?? 'any'}`;
           const menuResults = await Promise.all(
             targetRestaurants.map(async (r) => {
@@ -661,25 +678,40 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
               if (cached) {
                 return cached as Awaited<ReturnType<typeof getRestaurantMenu>>;
               }
-              const fresh = await getRestaurantMenu(
-                adminClient,
-                r.id,
-                {
-                  ...(effectiveDiet ? { diet: effectiveDiet } : {}),
-                  ...(effectiveMaxPrice !== undefined ? { max_price: effectiveMaxPrice } : {}),
-                  ...(effectiveMaxSpice !== undefined ? { max_spice: effectiveMaxSpice } : {}),
-                  available_only: true,
-                },
-                {
-                  ...(effectiveDiet ? { diet: effectiveDiet } : {}),
-                  allergens: profile?.allergens ?? [],
-                  latitude: profile?.latitude ?? null,
-                  longitude: profile?.longitude ?? null,
-                },
-                now(),
-              );
-              discoveryMenuCache.set(cacheKey, fresh);
-              return fresh;
+              return withInFlightPublicDedup(cacheKey, async () => {
+                const fresh = await getRestaurantMenu(
+                  adminClient,
+                  r.id,
+                  {
+                    ...(effectiveDiet ? { diet: effectiveDiet } : {}),
+                    ...(effectiveMaxPrice !== undefined ? { max_price: effectiveMaxPrice } : {}),
+                    ...(effectiveMaxSpice !== undefined ? { max_spice: effectiveMaxSpice } : {}),
+                    available_only: true,
+                  },
+                  {
+                    ...(effectiveDiet ? { diet: effectiveDiet } : {}),
+                    allergens: profile?.allergens ?? [],
+                    latitude: profile?.latitude ?? null,
+                    longitude: profile?.longitude ?? null,
+                  },
+                  now(),
+                  {
+                    id: r.id,
+                    name: r.name,
+                    city: r.city,
+                    cuisine: r.cuisine,
+                    description: r.description,
+                    lat: r.lat,
+                    lng: r.lng,
+                    rating: r.rating,
+                    open_hours: r.open_hours,
+                    is_open: r.is_open,
+                    price_band: r.price_band,
+                  },
+                );
+                discoveryMenuCache.set(cacheKey, fresh);
+                return fresh;
+              });
             }),
           );
 
@@ -845,17 +877,14 @@ export async function buildGenieTools(options: BuildGenieToolsOptions): Promise<
             effectiveMaxEta === undefined && effectiveMaxPrice === undefined
               ? ranked.relaxedAlternatives
               : [];
-          // Decision-making default: return 1 clear Best Pick + up to 2 distinct alternatives.
-          const recs = selectDecisionRecommendations(
+          // Two-choice decision engine: 1 clear Best match + up to 1 meaningful Smart alternative.
+          const recs = selectTwoChoiceRecommendations(
             ranked.exactMatches.length > 0 ? ranked.exactMatches : fallbackRecs,
+            {
+              preferredMaxSpice: effectiveMaxSpice,
+              preferredMinSpice: effectiveMinSpice,
+            },
           );
-          if (ranked.exactMatches.length > 0 && ranked.relaxedAlternatives.length > 0) {
-            for (const alt of ranked.relaxedAlternatives) {
-              if (recs.length < 3 && !recs.some((r) => r.dish_id === alt.dish_id)) {
-                recs.push({ ...alt, rank: recs.length + 1 });
-              }
-            }
-          }
           const uniqueRestCount = new Set(recs.map((r) => r.restaurant_id)).size;
 
           if (recs.length > 0) {

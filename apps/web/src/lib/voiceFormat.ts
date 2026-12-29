@@ -25,14 +25,24 @@ export type VoiceSessionState =
   | 'ended';
 
 /**
- * Local and intentionally independent of the agent pipeline: beginning a voice
- * session must not create a chat, call an LLM, or read commerce resources.
+ * Local, time-aware, zero-LLM greeting for Genie Live voice sessions.
+ * Uses only the already-available first name and never invokes profile fetches or LLMs.
  */
-export function buildLocalVoiceWelcome(displayName?: string | null): string {
+export function buildLocalVoiceWelcome(
+  displayName?: string | null,
+  options: { now?: Date; returning?: boolean } = {},
+): string {
   const firstName = displayName?.trim().split(/\s+/)[0];
-  return firstName
-    ? `Hey ${firstName}! Good to have you here. What are you craving today?`
-    : 'Hey! Good to have you here. What are you craving today?';
+  if (!firstName) {
+    return options.returning ? 'Welcome back! Shall we continue?' : 'Hi! How can I help you today?';
+  }
+  if (options.returning) {
+    return `Welcome back, ${firstName}! Shall we continue?`;
+  }
+  const hour = (options.now ?? new Date()).getHours();
+  if (hour < 12) return `Good morning, ${firstName}! How can I help you today?`;
+  if (hour < 17) return `Good afternoon, ${firstName}! What would you like to order?`;
+  return `Good evening, ${firstName}! How can I help you?`;
 }
 
 /**
@@ -80,54 +90,51 @@ export function formatTextForSpeech(raw: string): string {
 }
 
 /**
- * Generates a concise spoken summary from authoritative recommendation cards
- * without reading an entire table aloud or calling an extra LLM.
+ * Generates a concise spoken summary for up to TWO choices in the EXACT same order
+ * as the visual cards, never reading technical IDs or calling an extra LLM.
  */
 export function buildConciseSpokenDiscoverySummary(
   items: ReadonlyArray<GenieRecommendationItem>,
+  options: { preferenceAlert?: string | null } = {},
 ): string {
   if (items.length === 0) {
     return 'I could not find any matching eligible dishes right now.';
   }
-  const exact = items.filter((i) => !i.is_alternative);
-  const alts = items.filter((i) => i.is_alternative);
-  const list = exact.length > 0 ? exact : items;
-  const restaurantCount = new Set(list.map((i) => i.restaurant_id)).size;
-
-  const fastest = list.find((i) => i.is_fastest);
-  const highest = list.find((i) => i.is_highest_rated);
-  const cheapest = list.find((i) => i.is_cheapest);
-
-  const parts: string[] = [
-    `I found ${list.length} suitable ${list.length === 1 ? 'option' : 'options'} across ${restaurantCount} ${restaurantCount === 1 ? 'restaurant' : 'restaurants'}.`,
-  ];
-
-  if (fastest) {
+  const two = items.slice(0, 2);
+  const parts: string[] = [];
+  if (options.preferenceAlert) {
+    parts.push(formatTextForSpeech(options.preferenceAlert));
+  }
+  const first = two[0]!;
+  parts.push(
+    `I'd recommend ${formatTextForSpeech(first.dish_name)} for ${first.price_inr} rupees` +
+      `, rated ${first.rating.toFixed(1)}` +
+      `${first.estimated_eta_minutes ? `, arriving in about ${first.estimated_eta_minutes} minutes` : ''}.`,
+  );
+  if (two[1]) {
+    const second = two[1];
+    const diffParts: string[] = [];
+    if (second.price_inr < first.price_inr) {
+      diffParts.push(`saves ${first.price_inr - second.price_inr} rupees`);
+    }
+    if (
+      second.estimated_eta_minutes !== null &&
+      first.estimated_eta_minutes !== null &&
+      second.estimated_eta_minutes < first.estimated_eta_minutes
+    ) {
+      diffParts.push(
+        `arrives about ${first.estimated_eta_minutes - second.estimated_eta_minutes} minutes sooner`,
+      );
+    }
+    if (second.rating > first.rating) {
+      diffParts.push(`rated ${second.rating.toFixed(1)}`);
+    }
+    const diffSuffix = diffParts.length > 0 ? `, which ${diffParts.join(' and ')}` : '';
     parts.push(
-      `The fastest is ${fastest.dish_name} for ${fastest.price_inr} rupees${fastest.estimated_eta_minutes ? `, arriving in about ${fastest.estimated_eta_minutes} minutes` : ''}.`,
+      `There's also ${formatTextForSpeech(second.dish_name)} for ${second.price_inr} rupees${diffSuffix}.`,
     );
   }
-  if (highest && highest.dish_id !== fastest?.dish_id) {
-    parts.push(
-      `The highest-rated is ${highest.dish_name} at ${highest.rating.toFixed(1)} stars for ${highest.price_inr} rupees.`,
-    );
-  }
-  if (cheapest && cheapest.dish_id !== fastest?.dish_id && cheapest.dish_id !== highest?.dish_id) {
-    parts.push(`The lowest price is ${cheapest.dish_name} for ${cheapest.price_inr} rupees.`);
-  }
-  if (!fastest && !highest && !cheapest && list[0]) {
-    const top = list[0];
-    parts.push(
-      `My top match is ${top.dish_name} from ${top.restaurant_name} for ${top.price_inr} rupees.`,
-    );
-  }
-  if (alts.length > 0) {
-    parts.push(
-      `I also added ${alts.length} ${alts.length === 1 ? 'alternative' : 'alternatives'} on screen.`,
-    );
-  }
-
-  parts.push('Which would you prefer?');
+  parts.push('Which one would you like?');
   return parts.join(' ');
 }
 

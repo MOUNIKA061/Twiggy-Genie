@@ -66,6 +66,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   const recStopRef = useRef<() => void>(() => {});
   const startListeningRef = useRef<() => void>(() => {});
   const backgroundPausedRef = useRef(false);
+  const greetedSessionRef = useRef(false);
 
   useEffect(() => {
     optionsRef.current = options;
@@ -227,7 +228,11 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
       }
 
       if (result.recommendations.length > 0) {
-        speakAndResume(buildConciseSpokenDiscoverySummary(result.recommendations));
+        speakAndResume(
+          buildConciseSpokenDiscoverySummary(result.recommendations, {
+            preferenceAlert: result.preferenceAlert ?? null,
+          }),
+        );
         return;
       }
 
@@ -362,8 +367,12 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
           )
           .catch(() => voiceDiagnostic('microphone_permission', { state: 'unavailable' }));
       }
-      const welcome = startOptions.greet ? startOptions.welcomeText?.trim() : undefined;
+      const welcome =
+        startOptions.greet && !greetedSessionRef.current
+          ? startOptions.welcomeText?.trim()
+          : undefined;
       if (welcome && synth.supported && !mutedRef.current) {
+        greetedSessionRef.current = true;
         setLastSpokenReply(welcome);
         setState('welcoming');
         // Keep half-duplex turn taking: microphone activation begins only after
@@ -387,6 +396,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions) {
   const endSession = useCallback(() => {
     sessionEpochRef.current += 1;
     userActiveRef.current = false;
+    greetedSessionRef.current = false;
     processingTurnRef.current = false;
     rec.stop();
     synth.cancel();

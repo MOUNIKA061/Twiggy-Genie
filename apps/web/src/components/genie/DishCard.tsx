@@ -18,7 +18,7 @@ export function DishCard({ item, onSelect, disabled }: DishCardProps) {
   return (
     <div
       className={`flex flex-col justify-between gap-2 rounded-lg border p-3 shadow-xs ${
-        item.is_best_pick ? 'border-2 border-brand-500 bg-brand-50/30' : 'border-stone-200 bg-white'
+        item.is_best_pick ? 'border-2 border-brand-500 bg-brand-50' : 'border-stone-200 bg-white'
       }`}
     >
       <div className="space-y-1">
@@ -33,7 +33,7 @@ export function DishCard({ item, onSelect, disabled }: DishCardProps) {
               <p className="text-sm font-semibold text-stone-900">
                 {item.is_best_pick ? (
                   <span className="mr-1.5 inline-flex items-center rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                    Best pick
+                    {item.alternative_label ?? 'Best match'}
                   </span>
                 ) : (
                   <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-50 text-[11px] font-bold text-brand-700">
